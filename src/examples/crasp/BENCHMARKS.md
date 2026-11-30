@@ -27,7 +27,11 @@ These benchmarks measure enumerating C-RASP programs in order of size, over univ
 - **Machine**: a Linux cloud container with 4 vCPUs (Intel Xeon, 2.3 GHz) and 15 GB of memory, no swap; Python 3.13.18, numpy 2.3.5.  Enumeration is single-threaded.
 - **Limits**: each run was limited to 13.5 GB of virtual memory (`ulimit -v`), so running out of memory ends it cleanly.
 - **Measurements** (`scripts/benchmark.py`): for each size, the number of distinct meanings of each type found so far, the time spent enumerating (excluding setup, such as building the universe), and the peak memory of the process.  "Languages" counts distinct meanings of whole programs, i.e. distinct sets of accepted strings.
-- **Date**: 25 November 2026, on branch `claude/compassionate-knuth-ajfs9e`.
+- **Date and code**: 25 November 2026, at commit `dfea9cc`, on branch `claude/compassionate-knuth-ajfs9e`.
+
+**Absolute times depend on the machine.**  These are shared cloud machines, and the same command can run at quite different speeds on different days.  For example, on 30 November 2026, on a container reporting an Intel Xeon at 2.1 GHz, the same code (`dfea9cc`) took 31–33 s to reach size 14 over strings up to length 12, rather than the 21 s below.  Compare the ratios between runs (between sizes, universes or representations), which hold across machines, rather than the absolute times.  When adding results, record the commit and CPU of each run.
+
+Later commits that add per-value work (separating the `Booleans` and `Counts` value interfaces, and making arrays read-only) made that run about 10–15% slower again on the same machine (35–38 s), without changing the algorithm: every version computes exactly the same 904,682 candidate meanings.
 
 ## Results
 
