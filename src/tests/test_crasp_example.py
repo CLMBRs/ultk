@@ -32,7 +32,10 @@ from crasp.values import (  # noqa: E402
     StringCounts,
 )
 
-from ultk.language.grammar.enumeration import SemanticEnumerator  # noqa: E402
+from ultk.language.grammar.enumeration import (  # noqa: E402
+    GeneralCostEnumerator,
+    AdditiveCostEnumerator,
+)
 from ultk.language.semantics import Universe  # noqa: E402
 
 
@@ -164,7 +167,7 @@ class TestCRASPExample:
 
     def test_representations_agree_with_default(self):
         for universe in (self.universe, self.incomplete_universe):
-            default = SemanticEnumerator(self.grammar, universe)
+            default = AdditiveCostEnumerator(self.grammar, universe)
             default.run(9)
             default_programs = {
                 meaning: str(expression)
@@ -174,7 +177,7 @@ class TestCRASPExample:
                 BasicCRASPRepresentation,
                 PackedCRASPRepresentation,
             ):
-                vectorized = SemanticEnumerator(
+                vectorized = AdditiveCostEnumerator(
                     self.grammar,
                     universe,
                     representation=representation_class(universe),
@@ -230,3 +233,21 @@ class TestCRASPExample:
         )
         with pytest.raises(OverflowError):
             smallest - one
+
+    def test_general_cost_enumerator_agrees(self):
+        # with unit costs, the priority-queue enumerator finds the same minimal costs, for every type
+        for universe in (self.universe, self.incomplete_universe):
+            levels = AdditiveCostEnumerator(
+                self.grammar,
+                universe,
+                representation=PackedCRASPRepresentation(universe),
+            )
+            knuth = GeneralCostEnumerator(
+                self.grammar,
+                universe,
+                representation=PackedCRASPRepresentation(universe),
+            )
+            levels.run(10)
+            knuth.run(10)
+            for lhs in (bool, Booleans, Counts):
+                assert knuth.get_costs(lhs) == levels.get_costs(lhs)

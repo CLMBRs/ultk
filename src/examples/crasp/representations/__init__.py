@@ -1,4 +1,4 @@
-"""Representations of the meanings of C-RASP operations, for faster enumeration with `SemanticEnumerator`.
+"""Representations of the meanings of C-RASP operations, for faster enumeration with `AdditiveCostEnumerator`.
 
 Both represent the meaning of an operation by its values at every distinct prefix of the strings in a universe (see
 `prefix.py`), computed by the functions of the grammar's rules themselves.  They differ only in how values are stored:

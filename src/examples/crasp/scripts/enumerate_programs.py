@@ -7,7 +7,7 @@ From the `src/examples` directory, e.g.:
 import argparse
 import time
 
-from ultk.language.grammar.enumeration import SemanticEnumerator
+from ultk.language.grammar.enumeration import AdditiveCostEnumerator
 
 from ..grammar import build_crasp_grammar
 from ..languages import NAMED_LANGUAGES
@@ -43,7 +43,9 @@ if __name__ == "__main__":
         if args.representation == "meaning"
         else REPRESENTATIONS[args.representation](universe)
     )
-    enumerator = SemanticEnumerator(grammar, universe, representation=representation)
+    enumerator = AdditiveCostEnumerator(
+        grammar, universe, representation=representation
+    )
 
     start = time.time()
     for cost in range(1, args.max_cost + 1):
