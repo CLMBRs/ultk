@@ -633,6 +633,20 @@ class KnuthEnumerator(_Enumerator):
     ) -> None:
         """Enumerate all meanings with minimal cost up to `max_cost`.
 
+        The loop:
+        1. Make sure every combination costing at most `max_cost` will be offered (see `_combine_up_to`): on the first
+            call, this puts the meanings of terminal rules in the queue; on later calls with a larger `max_cost`, it also
+            offers the combinations which earlier calls cut off for being too expensive.
+        2. Repeatedly take the cheapest entry out of the queue, as long as it costs at most `max_cost`:
+            - If it is out of date, skip it.  An entry is out of date if its meaning was made minimal by an earlier
+                entry, or if a cheaper expression for its meaning was found after it was added (`_offer` then adds a
+                new entry, rather than updating this one in place).
+            - Otherwise its meaning is minimal: no expression for it can be cheaper (see the class docstring).  Record
+                it, and offer its combinations with the minimal meanings found before it (see `_make_minimal`), which
+                may add new entries to the queue, or make existing ones out of date.
+        3. Once the cheapest entry costs more than `max_cost` (or the queue is empty), every meaning with minimal cost at
+            most `max_cost` has been found.
+
         Enumeration stops early if `max_meanings` meanings of `lhs` have been found.  In that case, every meaning found
         so far still has its minimal cost, but not every meaning of that cost need have been found.
 
@@ -643,15 +657,18 @@ class KnuthEnumerator(_Enumerator):
         """
         if lhs is None:
             lhs = self.grammar._start
+        # 1. offer every combination costing at most max_cost that has not been offered yet
         if max_cost > self._combined_up_to:
             self._combine_up_to(max_cost)
         self._stopped_early = False
+        # 2. take out the cheapest entry, as long as it is within the bound
         while self._queue and self._queue[0][0] <= max_cost:
             cost, _, meaning_lhs, meaning = heapq.heappop(self._queue)
             tentative = self._tentative[meaning_lhs].get(meaning)
             if tentative is None or tentative.cost != cost:
-                # out of date: the meaning is already minimal, or was found more cheaply
+                # out of date: the meaning is already minimal, or was found more cheaply after this entry was added
                 continue
+            # the cheapest tentative meaning is minimal: record it, and offer its combinations with earlier ones
             del self._tentative[meaning_lhs][meaning]
             self._make_minimal(meaning_lhs, meaning, tentative)
             if (
@@ -661,13 +678,26 @@ class KnuthEnumerator(_Enumerator):
             ):
                 self._stopped_early = True
                 return
+        # 3. every meaning of minimal cost at most max_cost has been found
         self._completed_cost = max(self._completed_cost, max_cost)
 
     def _combine_up_to(self, max_cost: float) -> None:
-        """Add to the queue all combinations which cost more than `_combined_up_to` and at most `max_cost`, of terminals
-        and of the minimal meanings found so far."""
+        """Raise the bound on the cost of combinations to `max_cost`, offering every combination which costs more than
+        the old bound (`_combined_up_to`) and at most `max_cost`.
+
+        Combinations which are too expensive for the current bound are not stored (there can be very many of them),
+        so raising the bound means finding them again.  Each minimal meaning found so far is combined again with the
+        minimal meanings found before it, exactly as when it became minimal (see `_combine_with`), but only the
+        combinations costing more than the old bound are offered: the others were offered then.  Terminals are
+        treated in the same way.  On the first call, the old bound is `-inf` and there are no minimal meanings yet, so
+        this only offers terminals.
+
+        Args:
+            max_cost: the new bound
+        """
         low = self._combined_up_to
         self._combined_up_to = max_cost
+        # recomputed below: whether anything is cut off by the new bound
         self._cut_off = False
         for rule in self._rules:
             if rule.rhs is None:
@@ -680,7 +710,18 @@ class KnuthEnumerator(_Enumerator):
             self._combine_with(index, meaning_lhs, meaning, cost, low)
 
     def _make_minimal(self, lhs: Any, meaning: Hashable, tentative: _Tentative) -> None:
-        """Record that a meaning is minimal, and add its combinations with earlier minimal meanings to the queue."""
+        """Record that a meaning is minimal, and offer its combinations with the minimal meanings found before it.
+
+        Minimal meanings are recorded in three ways: as a `SemanticState` (the result of enumeration, with a
+        back-pointer), in the list of minimal meanings of its LHS (which are therefore in order of cost, since meanings
+        become minimal in order of cost), and in the order in which all minimal meanings were found, whose index is
+        used to decide which combinations it is responsible for (see `_combine_with`).
+
+        Args:
+            lhs: the LHS of the meaning
+            meaning: the meaning, as represented during enumeration
+            tentative: the cheapest expression found for the meaning, which is therefore minimal
+        """
         self._states[lhs][meaning] = SemanticState(
             tentative.cost, tentative.rule, tentative.children
         )
@@ -693,16 +734,34 @@ class KnuthEnumerator(_Enumerator):
     def _combine_with(
         self, index: int, lhs: Any, meaning: Hashable, cost: float, low: float
     ) -> None:
-        """Add to the queue every combination in which the `index`-th minimal meaning is a child, and all other children
-        are minimal meanings found no later than it, which costs more than `low` and at most `_combined_up_to`.
+        """Offer every combination in which the `index`-th minimal meaning is a child, and every other child is a minimal
+        meaning found no later than it, which costs more than `low` and at most `_combined_up_to`.
 
-        To consider each combination exactly once, the combination is attributed to its child found last, at the first
-        position where that child occurs: children at earlier positions were found strictly before it, and children at
-        later positions were found no later than it.
+        A combination can only be offered once all its children are minimal, i.e. when the last of them becomes minimal,
+        so each minimal meaning is responsible for the combinations in which it is the child found last.  But it may
+        occur at several positions (e.g. `and(x, x)`), or be one of several children found together, so to offer each
+        combination exactly once, it is attributed to the first position where its last-found child occurs:
+        - children at positions before `position` were found strictly before the `index`-th minimal meaning, and
+        - children at positions after it were found no later than it (so they may be the same meaning).
+
+        For example, for a rule with two children of the same LHS, with minimal meanings m0, m1, m2 found in that order,
+        m2 is responsible for (m0, m2), (m1, m2) (with m2 at position 1), and (m2, m0), (m2, m1), (m2, m2) (with m2 at
+        position 0): every pair whose later meaning is m2, each exactly once.
+
+        Args:
+            index: the index of the meaning among all minimal meanings, in the order in which they were found
+            lhs: the LHS of the meaning
+            meaning: the meaning, as represented during enumeration
+            cost: its minimal cost
+            low: only combinations costing more than this are offered (see `_combine_up_to`)
         """
+        # every rule, and every position in it, at which a meaning of this LHS can be a child
         for rule, position in self._uses[lhs]:
             assert rule.rhs is not None
-            # each pool is the first `end` minimal meanings of a child's LHS (not copied, since these lists are long)
+            # For each position, the candidate children ("pool"): the meaning itself at `position`, and otherwise the
+            # minimal meanings of that position's LHS found before it (or, after `position`, up to and including it).
+            # Minimal meanings of each LHS are in the order they were found, so these are a prefix of that list, of
+            # length `end`; the prefix is not copied, since these lists can be very long.
             pools: list[tuple[list[tuple[Hashable, float]], int]] = []
             for other_position, child_lhs in enumerate(rule.rhs):
                 if other_position == position:
@@ -715,6 +774,7 @@ class KnuthEnumerator(_Enumerator):
                     else bisect_right(indices, index)
                 )
                 pools.append((self._minimal[child_lhs], end))
+            # a position without candidates means there are no such combinations (yet)
             if all(end > 0 for _, end in pools):
                 self._combine_pools(rule, pools, low)
 
@@ -724,41 +784,64 @@ class KnuthEnumerator(_Enumerator):
         pools: list[tuple[list[tuple[Hashable, float]], int]],
         low: float,
     ) -> None:
-        """Add to the queue every combination of one child from each pool which costs more than `low` and at most
+        """Offer every combination of one child from each pool which costs more than `low` and at most
         `_combined_up_to`.  Each pool is the first `end` elements of a list of (meaning, cost) pairs.
 
-        Each pool is in order of cost, and costs are superior functions, so the cost of a combination does not decrease
-        along a pool: as soon as a child is too expensive even with the cheapest remaining children, so are all
-        later children in its pool.
+        Combinations are generated by choosing a child for each position in turn (`choose`), trying each pool's
+        children in order.  Most combinations are usually too expensive, and the point of this method is to skip them
+        without evaluating them, or even listing them.  This works because:
+        - each pool is in order of cost (minimal meanings are found in order of cost), and
+        - the cost function is a superior function, so a combination never gets cheaper when one of its children is
+            replaced by a more expensive one.
+        So when choosing the child at some position, the cheapest possible combination with that child uses the cheapest
+        child of every later pool.  If even that costs more than `_combined_up_to`, so does every combination with this
+        child, and with every later (more expensive) child of the same pool: the loop over the pool stops there.
+
+        For example, with `combine` adding a rule cost of 0.8, a child at position 0 of cost 3.1, and a pool for
+        position 1 with costs [1.0, 1.3, 1.4, ...], the combinations cost 4.9, 5.2, 5.3, ...; with a bound of 5, only
+        the first is offered, and the loop stops at the second.
+
+        Args:
+            rule: the rule at the top of the combinations
+            pools: the candidate children for each position of `rule.rhs`
+            low: only combinations costing more than this are offered (see `_combine_up_to`)
         """
         high = self._combined_up_to
         combine = self.combine
         cheapest = [items[0][1] for items, _ in pools]
+        # the children chosen so far, and their costs; positions not chosen yet hold the cheapest cost of their pool
         children: list[Hashable] = [None] * len(pools)
         costs: list[float] = list(cheapest)
         last = len(pools) - 1
 
         def choose(position: int) -> None:
+            """Choose the child at `position`, given the children at earlier positions."""
             items, end = pools[position]
             for item in range(end):
                 child, child_cost = items[item]
                 costs[position] = child_cost
-                # with the cheapest children at later positions: at the last position, this is the cost itself
+                # The cheapest combination with this child (later positions hold their cheapest costs); at the last
+                # position, it is the cost of the combination itself.
                 cost = combine(rule, costs)
                 if cost > high:
+                    # too expensive, and so is every later child in this pool: stop, and remember that the bound cut
+                    # something off (see `is_saturated`)
                     self._cut_off = True
                     break
                 children[position] = child
                 if position < last:
                     choose(position + 1)
                     continue
+                # a complete combination within the bound
                 if cost < 0 or cost < max(costs):
                     raise ValueError(
                         f"Costs must be superior functions (see `CostFunction`), but rule {rule.name} with children "
                         f"of cost {costs} costs {cost}."
                     )
+                # combinations costing at most `low` were already offered by an earlier call (see `_combine_up_to`)
                 if low < cost:
                     self._offer(rule, tuple(children), cost)
+            # restore this position's cheapest cost, for the next choice at earlier positions
             costs[position] = cheapest[position]
 
         choose(0)
@@ -781,7 +864,19 @@ class KnuthEnumerator(_Enumerator):
     def _offer(
         self, rule: Rule, children: tuple[Hashable, ...] | None, cost: float
     ) -> None:
-        """Evaluate a candidate expression, and add its meaning to the queue if it is new or cheaper than before."""
+        """Evaluate a candidate expression, and add its meaning to the queue if it is new or cheaper than before.
+
+        This is the only place where meanings are computed.  The candidate is discarded if its meaning is already
+        minimal, or if a tentative expression for its meaning is at least as cheap (so ties keep the first expression
+        found).  Otherwise it becomes the tentative expression for its meaning, and a new entry is added to the queue;
+        an older entry for the same meaning, if any, is left in the queue, and skipped as out of date when taken out
+        (Python's `heapq` cannot update an entry in place).
+
+        Args:
+            rule: the rule at the top of the candidate
+            children: the meanings of its children, or None for a terminal rule
+            cost: its cost
+        """
         meaning = self._evaluate(rule, children)
         if meaning is _FAILED or meaning in self._states[rule.lhs]:
             return
