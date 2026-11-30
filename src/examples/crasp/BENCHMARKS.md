@@ -1,6 +1,6 @@
 # Benchmarks: how far can C-RASP enumeration go?
 
-These benchmarks measure enumerating C-RASP programs in order of size, over universes of *all* binary strings (alphabet {a, b}) up to some maximum length, with `ultk.language.grammar.enumeration.SemanticEnumerator`.
+These benchmarks measure enumerating C-RASP programs in order of size, over universes of *all* binary strings (alphabet {a, b}) up to some maximum length, with `ultk.language.grammar.enumeration.AdditiveCostEnumerator`.
 
 **In short:** directly over all 2,097,150 strings up to length 20, enumeration reaches programs of size 10 in about 1.5 minutes, and then runs out of memory.  But up to the sizes we can reach, longer strings barely distinguish more programs: enumerating over strings up to length 12 reaches size 16 in under 3 minutes, and every named language's minimal program found that way is also correct, and minimal, on all strings up to length 20.
 

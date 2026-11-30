@@ -19,7 +19,10 @@ import time
 from collections.abc import Hashable, Sequence
 from typing import Any, TextIO
 
-from ultk.language.grammar.enumeration import MeaningRepresentation, SemanticEnumerator
+from ultk.language.grammar.enumeration import (
+    MeaningRepresentation,
+    AdditiveCostEnumerator,
+)
 from ultk.language.grammar.grammar import Rule
 from ultk.language.semantics import Meaning
 
@@ -49,14 +52,14 @@ class CountingRepresentation(MeaningRepresentation):
 
 
 def program_string(
-    enumerator: SemanticEnumerator,
+    enumerator: AdditiveCostEnumerator,
     lhs: Any,
     meaning: Hashable,
     cache: dict[tuple[Any, Hashable], str],
 ) -> str:
     """Get the minimal program for a meaning as a string, by following back-pointers.
 
-    This avoids `SemanticEnumerator.get_expressions`, which also converts the meaning of every sub-program to a
+    This avoids `AdditiveCostEnumerator.get_expressions`, which also converts the meaning of every sub-program to a
     `Meaning`; over large universes, that is much slower than the enumeration itself.
     """
     if (lhs, meaning) not in cache:
@@ -122,7 +125,7 @@ if __name__ == "__main__":
     start = time.time()
     grammar = build_crasp_grammar(("a", "b"))
     universe = build_string_universe(("a", "b"), args.max_length)
-    enumerator = SemanticEnumerator(
+    enumerator = AdditiveCostEnumerator(
         grammar,
         universe,
         representation=(

@@ -14,13 +14,14 @@ every (LHS, meaning) pair, and to build larger expressions only out of those rep
 
 Both enumerators here do this bottom-up, in order of increasing cost.  This is Knuth's (1977) generalization of
 Dijkstra's algorithm to grammars: the cheapest meaning not yet known to be minimal is always minimal.
-- `SemanticEnumerator` is specialized to costs that are sums of positive integer costs of rules (by default, every rule
+- `AdditiveCostEnumerator` is specialized to costs that are sums of positive costs of rules (by default, every rule
     costs 1, so that the cost of an expression is its number of nodes, i.e. `len`).  The priority queue then becomes a
-    sequence of cost levels: at level `c`, all meanings whose minimal cost is less than `c` are already known, so a
-    meaning that is first found at level `c` has minimal cost exactly `c`.
-- `KnuthEnumerator` allows any cost that is computed from the costs of the children by a "superior function" (see
-    `CostFunction`), including real-valued costs of rules (e.g. negative log probabilities) and depth, and uses a
-    priority queue.
+    sequence of cost levels, one for each cost that can occur: at level `c`, all meanings whose minimal cost is less
+    than `c` are already known, so a meaning that is first found at level `c` has minimal cost exactly `c`.  This is
+    the faster choice for such costs.
+- `GeneralCostEnumerator` allows any cost that is computed from the costs of the children by a "superior function" (see
+    `CostFunction`), including costs which are not sums (e.g. depth) and rules which cost 0 (e.g. negative log
+    probabilities, for an LHS with a single rule), and uses a priority queue.
 
 Rather than build an expression tree for every candidate, the enumerators store, for each new meaning,
 a back-pointer (the rule used and the meanings of its children).  `GrammaticalExpression`s are built
@@ -40,11 +41,11 @@ Examples:
     >>> grammar.add_rule(Rule("+", int, (int, int), lambda x, y: x + y))
     >>> grammar.add_rule(Rule("n", int, None, lambda referent: referent.num))
     >>> grammar.add_rule(Rule("1", int, None, lambda *args: 1))
-    >>> enumerator = SemanticEnumerator(grammar, universe)
+    >>> enumerator = AdditiveCostEnumerator(grammar, universe)
     >>> enumerator.run(max_cost=5)
     >>> expressions = enumerator.get_expressions()
     >>> # minimal depth instead of minimal size
-    >>> enumerator = KnuthEnumerator(grammar, universe, combine=depth_cost)
+    >>> enumerator = GeneralCostEnumerator(grammar, universe, combine=depth_cost)
     >>> enumerator.run(max_cost=3)
 """
 
@@ -53,8 +54,9 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Hashable, Iterator, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import count, product
-from math import inf
+from math import inf, isfinite
 from typing import Any, Callable, Generic, TypeVar
 
 from ultk.language.grammar.grammar import Grammar, GrammaticalExpression, Rule
@@ -66,7 +68,7 @@ CostFunction = Callable[[Rule, Sequence[float]], float]
 """A function computing the cost of an expression from its top-most rule and the costs of its children (in the order
 of `rule.rhs`; empty for a terminal rule).
 
-`KnuthEnumerator` finds minimal costs exactly for any cost function which is a "superior function" in the sense of
+`GeneralCostEnumerator` finds minimal costs exactly for any cost function which is a "superior function" in the sense of
 Knuth (1977): the cost of an expression is at least the cost of each of its children, and does not decrease when the
 cost of any child increases.  For example, `additive_cost(rule_cost)` (the sum of the costs of the rules, for
 non-negative rule costs) and `depth_cost` are superior functions.
@@ -108,7 +110,7 @@ def negative_log_probability(grammar: Grammar) -> Callable[[Rule], float]:
     """Get the rule costs under which the (additive) cost of an expression is its negative log probability under the
     grammar's rule weights (see `Grammar.log_probability`).
 
-    Use with `additive_cost`, e.g. `KnuthEnumerator(grammar, universe, combine=additive_cost(negative_log_probability(grammar)))`.
+    Use with `additive_cost`, e.g. `GeneralCostEnumerator(grammar, universe, combine=additive_cost(negative_log_probability(grammar)))`.
     The most probable expression for each meaning then has minimal cost.
 
     Args:
@@ -123,10 +125,53 @@ def negative_log_probability(grammar: Grammar) -> Callable[[Rule], float]:
     return lambda rule: costs[rule.name]
 
 
-class MeaningRepresentation(Generic[V]):
-    """An alternative representation of meanings, for faster enumeration with `SemanticEnumerator`.
+def _exact(cost: float) -> int | Fraction:
+    """Convert a cost to an exact number: integers stay integers, and anything else becomes an exact fraction."""
+    if isinstance(cost, int) or (isinstance(cost, Fraction) and cost.denominator == 1):
+        return int(cost)
+    if isinstance(cost, float) and not isfinite(cost):
+        raise ValueError(f"Rule costs must be finite, not {cost}.")
+    return Fraction(cost)
 
-    By default, `SemanticEnumerator` represents meanings as `Meaning` objects.  A `MeaningRepresentation`
+
+def _min_sum_above(
+    costs: Sequence[Sequence[int | Fraction]], threshold: int | Fraction
+) -> int | Fraction | None:
+    """The smallest sum of one cost from each list which is greater than `threshold`, or None if there is none.
+
+    Args:
+        costs: lists of costs, each in increasing order
+        threshold: the sum must be greater than this
+
+    Returns:
+        the smallest such sum, or None
+    """
+    if not all(costs):
+        return None
+    first, rest = costs[0], costs[1:]
+    if not rest:
+        index = bisect_right(first, threshold)
+        return first[index] if index < len(first) else None
+    rest_minimum = sum(rest_costs[0] for rest_costs in rest)
+    best: int | Fraction | None = None
+    for first_cost in first:
+        if best is not None and first_cost + rest_minimum >= best:
+            # sums only grow along `first`
+            break
+        if first_cost + rest_minimum > threshold:
+            candidate: int | Fraction | None = first_cost + rest_minimum
+        else:
+            rest_sum = _min_sum_above(rest, threshold - first_cost)
+            candidate = None if rest_sum is None else first_cost + rest_sum
+        if candidate is not None and (best is None or candidate < best):
+            best = candidate
+    return best
+
+
+class MeaningRepresentation(Generic[V]):
+    """An alternative representation of meanings, for faster enumeration with `AdditiveCostEnumerator`.
+
+    By default, `AdditiveCostEnumerator` represents meanings as `Meaning` objects.  A `MeaningRepresentation`
     can instead represent them in a more efficient domain-specific way (e.g. as numpy arrays), as long as
     - values are hashable, and two values are equal iff they represent the same meaning, and
     - `evaluate_terminal` and `apply_rule` agree with `GrammaticalExpression.evaluate`, as checked by `to_meaning`.
@@ -198,7 +243,7 @@ class SemanticState:
             or None if `rule` is terminal
     """
 
-    cost: float
+    cost: float | Fraction
     rule: Rule
     children: tuple[Hashable, ...] | None
 
@@ -270,7 +315,7 @@ class _Enumerator:
             lhs = self.grammar._start
         return self._states[lhs][meaning]
 
-    def get_costs(self, lhs: Any = None) -> dict[Meaning, float]:
+    def get_costs(self, lhs: Any = None) -> dict[Meaning, float | Fraction]:
         """Get the minimal cost of every meaning found so far for an LHS.
 
         Args:
@@ -346,19 +391,31 @@ class _Enumerator:
         return expression
 
 
-class SemanticEnumerator(_Enumerator):
+class AdditiveCostEnumerator(_Enumerator):
     """Enumerate the meanings expressible by a `Grammar`, together with a minimal-cost expression for each, where the
-    cost of an expression is the sum of the positive integer costs of its rules.
+    cost of an expression is the sum of the positive costs of its rules.
 
     Enumeration proceeds in order of increasing cost: `run(max_cost)` finds every meaning (of every LHS) that is
     expressible with cost at most `max_cost`, together with its minimal cost.  `run` can be called again
     with a larger `max_cost` to continue a previous enumeration.
 
+    Meanings are found one cost level at a time.  At level `c`, every meaning with minimal cost less than `c` is already
+    known, so for each rule, the enumerator combines known meanings whose costs add up to `c` minus the rule's cost:
+    any new meaning found this way has minimal cost exactly `c`.  Only the costs that can actually occur are processed:
+    after level `c`, the next level is the smallest total that some rule can make from the costs of known meanings
+    (see `_next_level`).  So for unit costs, the levels are 1, 2, 3, ..., while for sparse costs (e.g. 300, 1100,
+    1700), levels without any possible expression are skipped.
+
     Exactness relies on two assumptions, which hold for the `Rule`s and `GrammaticalExpression`s of ULTK:
     - The semantics is compositional and pure: the value of a rule depends only on the values of its children
         (and, for terminals, on the referent).  Rules whose `func` is random or stateful break this assumption.
-    - The cost of an expression is the sum of the costs of its rules, and every rule costs a positive integer.
-        For other costs, use `KnuthEnumerator`.
+    - The cost of an expression is the sum of the costs of its rules, and every rule costs more than 0.  For other
+        costs (e.g. depth, or rules which cost 0), use `GeneralCostEnumerator`.
+
+    Rule costs need not be integers.  Since a level must be found again as the exact sum of the costs of a rule and its
+    children, costs are added exactly: integer costs are kept as integers, and others are converted to exact fractions
+    (`fractions.Fraction`; a `float` becomes exactly the binary number it represents).  Minimal costs are reported in
+    the same exact form.
 
     Ties between expressions of equal cost are broken deterministically: by the order in which rules were added to
     the grammar, and then by the order in which the meanings of the children were discovered.
@@ -368,40 +425,42 @@ class SemanticEnumerator(_Enumerator):
         self,
         grammar: Grammar,
         universe: Universe,
-        cost: Callable[[Rule], int] = unit_cost,
+        cost: Callable[[Rule], float] = unit_cost,
         representation: MeaningRepresentation | None = None,
         ignore_errors: bool = False,
     ):
-        """Create a SemanticEnumerator.
+        """Create an AdditiveCostEnumerator.
 
         Args:
             grammar: the grammar whose expressions will be enumerated
             universe: the universe over which expressions are evaluated
-            cost: a function assigning a positive integer cost to each rule; defaults to 1 for every rule
+            cost: a function assigning a positive cost to each rule; defaults to 1 for every rule
             representation: an alternative representation of meanings, for speed; by default, `Meaning`s are used
             ignore_errors: if True, candidate expressions whose evaluation raises an Exception are skipped;
                 if False (the default), the Exception is raised
         """
         super().__init__(grammar, universe, representation, ignore_errors)
-        self._rule_costs: dict[str, int] = {}
+        self._rule_costs: dict[str, int | Fraction] = {}
         for rule in self._rules:
-            rule_cost = cost(rule)
-            if rule_cost != int(rule_cost) or rule_cost < 1:
+            rule_cost = _exact(cost(rule))
+            if not rule_cost > 0:
                 raise ValueError(
-                    f"Rule costs must be positive integers, but rule {rule.name} has cost {rule_cost}."
+                    f"Rule costs must be positive, but rule {rule.name} has cost {rule_cost}."
                 )
-            self._rule_costs[rule.name] = int(rule_cost)
+            self._rule_costs[rule.name] = rule_cost
         # lhs -> cost -> the meanings with that minimal cost, in order of discovery
-        self._levels: dict[Any, dict[int, list[Hashable]]] = defaultdict(
+        self._levels: dict[Any, dict[int | Fraction, list[Hashable]]] = defaultdict(
             lambda: defaultdict(list)
         )
+        # lhs -> the costs at which it has meanings, in increasing order
+        self._level_costs: dict[Any, list[int | Fraction]] = defaultdict(list)
         # all cost levels up to and including this one have been completely processed
-        self._completed_cost: int = 0
-        # the highest cost level at which any new meaning was found
-        self._last_productive_cost: int = 0
+        self._processed_cost: int | Fraction = 0
+        # all meanings with minimal cost at most this have been found
+        self._completed_cost: float | Fraction = 0
 
     @property
-    def completed_cost(self) -> int:
+    def completed_cost(self) -> float | Fraction:
         """All meanings with minimal cost at most this value have been found."""
         return self._completed_cost
 
@@ -409,44 +468,45 @@ class SemanticEnumerator(_Enumerator):
     def is_saturated(self) -> bool:
         """Whether every expressible meaning has been found, i.e. no expression of any cost could have a new meaning.
 
-        Let `L` be the highest cost at which a new meaning was found.  A new meaning at a higher cost would need
-        a child whose minimal cost is greater than `L`, and that child would itself have been new.  Any expression
-        of rule `r` with all children of cost at most `L` costs at most `cost(r) + arity(r) * L`, so once every
-        cost level up to the maximum of these bounds has been processed, no new meanings can be found.
+        This is the case once no rule can combine known meanings into an expression costing more than the last
+        level processed: every expression built from known meanings has then been considered, and any new meaning
+        would need a child with a new meaning.
         """
-        if self._completed_cost == 0:
-            return False
-        bound = max(
-            self._rule_costs[rule.name]
-            + (0 if rule.rhs is None else len(rule.rhs)) * self._last_productive_cost
-            for rule in self._rules
-        )
-        return self._completed_cost >= bound
+        return self._next_level() is None
 
     def run(
         self,
-        max_cost: int,
+        max_cost: float,
         lhs: Any = None,
         max_meanings: int | None = None,
     ) -> None:
         """Enumerate all meanings with minimal cost up to `max_cost`.
 
-        Enumeration stops early if the grammar is saturated (see `is_saturated`) or if `max_meanings`
-        meanings of `lhs` have been found.  In the latter case, every meaning found so far still has its
-        minimal cost, but not every meaning of that cost need have been found.
+        Each iteration processes one cost level: the smallest cost above the last level processed at which some rule can
+        combine known meanings (see `_next_level`).  Enumeration stops when the next level costs more than `max_cost`,
+        when the grammar is saturated (there is no next level), or when `max_meanings` meanings of `lhs` have been
+        found.  In the last case, every meaning found so far still has its minimal cost, but not every meaning of that
+        cost need have been found.
 
         Args:
-            max_cost: the maximum cost of expressions to consider
+            max_cost: the maximum cost of expressions to consider (may be `math.inf`, to run until saturated)
             lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the grammar's start symbol
             max_meanings: stop once this many meanings of `lhs` have been found
         """
         if lhs is None:
             lhs = self.grammar._start
-        for cost in range(self._completed_cost + 1, max_cost + 1):
-            if self.is_saturated:
+        while True:
+            level = self._next_level()
+            if level is None:
+                # saturated: no rule can make anything new
+                self._completed_cost = inf
+                return
+            if level > max_cost:
+                # no meaning has minimal cost strictly between the last level processed and this one
+                self._completed_cost = max(self._completed_cost, max_cost)
                 return
             for rule in self._rules:
-                for _ in self._expand_rule(rule, cost):
+                for _ in self._expand_rule(rule, level):
                     if (
                         max_meanings is not None
                         and rule.lhs == lhs
@@ -455,9 +515,33 @@ class SemanticEnumerator(_Enumerator):
                         # stopped partway through this level; resuming will redo it,
                         # which is correct because only new meanings are ever added
                         return
-            self._completed_cost = cost
+            self._processed_cost = level
+            self._completed_cost = level
 
-    def _expand_rule(self, rule: Rule, cost: int) -> Iterator[Hashable]:
+    def _next_level(self) -> int | Fraction | None:
+        """The next cost level to process: the smallest cost above the last level processed of an expression made of
+        a rule and known meanings, or None if there is none (in which case the grammar is saturated).
+
+        No meaning can have a minimal cost strictly between the last level processed and this one: its minimal
+        expression would consist of a rule and children with known meanings (their costs are lower, so they were
+        processed), so its cost would be one of the totals considered here.
+        """
+        best: int | Fraction | None = None
+        for rule in self._rules:
+            rule_cost = self._rule_costs[rule.name]
+            if rule.rhs is None:
+                total = rule_cost if rule_cost > self._processed_cost else None
+            else:
+                children = _min_sum_above(
+                    [self._level_costs[child_lhs] for child_lhs in rule.rhs],
+                    self._processed_cost - rule_cost,
+                )
+                total = None if children is None else rule_cost + children
+            if total is not None and (best is None or total < best):
+                best = total
+        return best
+
+    def _expand_rule(self, rule: Rule, cost: int | Fraction) -> Iterator[Hashable]:
         """Add all new meanings of `rule.lhs` whose minimal expressions have `rule` at the top and total cost `cost`.
 
         Args:
@@ -476,47 +560,53 @@ class SemanticEnumerator(_Enumerator):
                 if meaning is not _FAILED and self._add(rule, cost, None, meaning):
                     yield meaning
             return
-        child_levels = [self._levels[child_lhs] for child_lhs in rule.rhs]
-        for child_costs in self._split_cost(child_levels, budget):
+        child_lhss = list(rule.rhs)
+        for child_costs in self._split_cost(child_lhss, budget):
             pools = [
-                levels[child_cost]
-                for levels, child_cost in zip(child_levels, child_costs)
+                self._levels[child_lhs][child_cost]
+                for child_lhs, child_cost in zip(child_lhss, child_costs)
             ]
             for children in product(*pools):
                 meaning = self._evaluate(rule, children)
                 if meaning is not _FAILED and self._add(rule, cost, children, meaning):
                     yield meaning
 
-    @staticmethod
     def _split_cost(
-        child_levels: list[dict[int, list]], budget: int
-    ) -> Iterator[tuple[int, ...]]:
+        self, child_lhss: list[Any], budget: int | Fraction
+    ) -> Iterator[tuple[int | Fraction, ...]]:
         """Generate all ways of splitting `budget` among children, such that each child is assigned
         a cost at which there is at least one known meaning of its LHS.
 
+        Only costs at which there are known meanings are tried, in increasing order, and the cost of the last child is
+        then determined by the budget, so it is looked up directly.
+
         Args:
-            child_levels: for each child, a dictionary from cost to the meanings with that minimal cost
+            child_lhss: the LHS of each child
             budget: the total cost to be split among the children
 
         Yields:
             tuples of child costs, summing to `budget`
         """
-        if not child_levels:
-            if budget == 0:
-                yield ()
+        first, rest = child_lhss[0], child_lhss[1:]
+        if not rest:
+            if self._levels[first].get(budget):
+                yield (budget,)
             return
-        first, rest = child_levels[0], child_levels[1:]
-        # every remaining child costs at least 1
-        for first_cost in range(1, budget - len(rest) + 1):
-            if not first.get(first_cost):
-                continue
-            for rest_costs in SemanticEnumerator._split_cost(rest, budget - first_cost):
-                yield (first_cost,) + rest_costs
+        rest_costs = [self._level_costs[child_lhs] for child_lhs in rest]
+        if not all(rest_costs):
+            return
+        # the rest of the children cost at least this much
+        rest_minimum = sum(costs[0] for costs in rest_costs)
+        for first_cost in self._level_costs[first]:
+            if first_cost > budget - rest_minimum:
+                break
+            for rest_split in self._split_cost(rest, budget - first_cost):
+                yield (first_cost,) + rest_split
 
     def _add(
         self,
         rule: Rule,
-        cost: int,
+        cost: int | Fraction,
         children: tuple[Hashable, ...] | None,
         meaning: Hashable,
     ) -> bool:
@@ -529,9 +619,16 @@ class SemanticEnumerator(_Enumerator):
         if meaning in states:
             return False
         states[meaning] = SemanticState(cost, rule, children)
-        self._levels[rule.lhs][cost].append(meaning)
-        self._last_productive_cost = cost
+        level = self._levels[rule.lhs][cost]
+        if not level:
+            # levels are processed in increasing order, so this keeps `_level_costs` sorted
+            self._level_costs[rule.lhs].append(cost)
+        level.append(meaning)
         return True
+
+
+SemanticEnumerator = AdditiveCostEnumerator
+"""The former name of `AdditiveCostEnumerator`, kept so that existing code keeps working."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -543,7 +640,7 @@ class _Tentative:
     children: tuple[Hashable, ...] | None
 
 
-class KnuthEnumerator(_Enumerator):
+class GeneralCostEnumerator(_Enumerator):
     """Enumerate the meanings expressible by a `Grammar`, together with a minimal-cost expression for each, for any
     cost which is a superior function of the costs of the children (see `CostFunction`).
 
@@ -554,13 +651,13 @@ class KnuthEnumerator(_Enumerator):
     with all minimal meanings found before it, by every rule in which it can be a child, and the results are added to
     the queue.  Each combination of children is considered exactly once.
 
-    Like `SemanticEnumerator`, `run(max_cost)` finds every meaning (of every LHS) that is expressible with cost at most
+    Like `AdditiveCostEnumerator`, `run(max_cost)` finds every meaning (of every LHS) that is expressible with cost at most
     `max_cost`, together with its minimal cost, and can be called again with a larger `max_cost`.  Combinations which
     would cost more than `max_cost` are not evaluated: minimal meanings are kept in order of cost, so that their
     combinations can be cut off as soon as they get too expensive.
 
     Exactness relies on two assumptions:
-    - The semantics is compositional and pure, as for `SemanticEnumerator`.
+    - The semantics is compositional and pure, as for `AdditiveCostEnumerator`.
     - The cost function is a superior function (see `CostFunction`).  In particular, costs must not be negative.
 
     Ties between expressions of equal cost are broken deterministically, by the order in which they were found.
@@ -574,13 +671,13 @@ class KnuthEnumerator(_Enumerator):
         representation: MeaningRepresentation | None = None,
         ignore_errors: bool = False,
     ):
-        """Create a KnuthEnumerator.
+        """Create a GeneralCostEnumerator.
 
         Args:
             grammar: the grammar whose expressions will be enumerated
             universe: the universe over which expressions are evaluated
             combine: the cost of an expression, from its top-most rule and the costs of its children (see
-                `CostFunction`); defaults to the number of nodes, like `SemanticEnumerator`
+                `CostFunction`); defaults to the number of nodes, like `AdditiveCostEnumerator`
             representation: an alternative representation of meanings, for speed; by default, `Meaning`s are used
             ignore_errors: if True, candidate expressions whose evaluation raises an Exception are skipped;
                 if False (the default), the Exception is raised

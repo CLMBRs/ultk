@@ -676,7 +676,7 @@ class Grammar:
         universe: Universe,
         max_cost: int,
         lhs: Any = None,
-        cost: Callable[[Rule], int] | None = None,
+        cost: Callable[[Rule], float] | None = None,
         max_meanings: int | None = None,
         representation: Any = None,
         ignore_errors: bool = False,
@@ -691,14 +691,14 @@ class Grammar:
         length (`len`), so this is the analog of calling `get_unique_expressions` with
         `unique_key=lambda expr: expr.evaluate(universe)` and `compare_func=lambda e1, e2: len(e1) < len(e2)`.
 
-        This is a wrapper around `ultk.language.grammar.enumeration.SemanticEnumerator`; see that class for
+        This is a wrapper around `ultk.language.grammar.enumeration.AdditiveCostEnumerator`; see that class for
         more details, including how to continue an enumeration to a higher cost.
 
         Args:
             universe: the universe over which to evaluate expressions
             max_cost: the maximum cost of expressions to consider
             lhs: left hand side to start from; defaults to the grammar's start symbol
-            cost: a function assigning a positive integer cost to each rule; defaults to 1 for every rule
+            cost: a function assigning a positive cost to each rule; defaults to 1 for every rule
             max_meanings: stop once this many meanings of `lhs` have been found
             representation: a `ultk.language.grammar.enumeration.MeaningRepresentation`, for representing
                 meanings more efficiently during enumeration; by default, `Meaning`s are used
@@ -709,11 +709,11 @@ class Grammar:
             expression has minimal cost among all expressions of `lhs` with its meaning
         """
         # imported here to avoid a circular import
-        from ultk.language.grammar.enumeration import SemanticEnumerator, unit_cost
+        from ultk.language.grammar.enumeration import AdditiveCostEnumerator, unit_cost
 
         if lhs is None:
             lhs = self._start
-        enumerator = SemanticEnumerator(
+        enumerator = AdditiveCostEnumerator(
             self,
             universe,
             cost=cost or unit_cost,

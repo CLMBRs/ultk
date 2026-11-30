@@ -3,13 +3,14 @@ from itertools import product
 from typing import Any, Callable
 
 import math
+from fractions import Fraction
 
 import pytest
 
 from ultk.language.grammar.enumeration import (
     CostFunction,
-    KnuthEnumerator,
-    SemanticEnumerator,
+    GeneralCostEnumerator,
+    AdditiveCostEnumerator,
     additive_cost,
     depth_cost,
     negative_log_probability,
@@ -95,7 +96,7 @@ def brute_force_costs_by_size(
 
 
 def enumerated_costs(
-    enumerator: SemanticEnumerator | KnuthEnumerator, lhs: Any
+    enumerator: AdditiveCostEnumerator | GeneralCostEnumerator, lhs: Any
 ) -> dict[tuple, float]:
     return {
         meaning.mapping: cost for meaning, cost in enumerator.get_costs(lhs).items()
@@ -131,13 +132,13 @@ class TestEnumeration:
         numbers_grammar.add_rule(Rule(f"{num}", int, None, lambda *args, num=num: num))
 
     def test_minimal_costs_boolean(self):
-        enumerator = SemanticEnumerator(self.boolean_grammar, self.boolean_universe)
+        enumerator = AdditiveCostEnumerator(self.boolean_grammar, self.boolean_universe)
         enumerator.run(7)
         expected = brute_force_costs(self.boolean_grammar, self.boolean_universe, 7)
         assert enumerated_costs(enumerator, bool) == expected[bool]
 
     def test_minimal_costs_multiple_types(self):
-        enumerator = SemanticEnumerator(self.numbers_grammar, self.numbers_universe)
+        enumerator = AdditiveCostEnumerator(self.numbers_grammar, self.numbers_universe)
         enumerator.run(7)
         expected = brute_force_costs(self.numbers_grammar, self.numbers_universe, 7)
         for lhs in (bool, int):
@@ -147,7 +148,7 @@ class TestEnumeration:
         def cost(rule: Rule) -> int:
             return {"and": 3, "or": 2, "not": 2}.get(rule.name, 1)
 
-        enumerator = SemanticEnumerator(
+        enumerator = AdditiveCostEnumerator(
             self.boolean_grammar, self.boolean_universe, cost=cost
         )
         enumerator.run(9)
@@ -180,24 +181,26 @@ class TestEnumeration:
             assert len(minimal[meaning]) <= len(expression)
 
     def test_saturation(self):
-        enumerator = SemanticEnumerator(self.boolean_grammar, self.boolean_universe)
-        enumerator.run(1000)
+        enumerator = AdditiveCostEnumerator(self.boolean_grammar, self.boolean_universe)
+        enumerator.run(5)
+        assert not enumerator.is_saturated
+        enumerator.run(math.inf)
         assert enumerator.is_saturated
-        assert enumerator.completed_cost < 1000
+        assert enumerator.completed_cost == math.inf
         # every Boolean function of three variables is expressible
         assert len(enumerator.get_states()) == 2**8
 
     def test_resume(self):
-        resumed = SemanticEnumerator(self.numbers_grammar, self.numbers_universe)
+        resumed = AdditiveCostEnumerator(self.numbers_grammar, self.numbers_universe)
         resumed.run(4)
         resumed.run(7)
-        fresh = SemanticEnumerator(self.numbers_grammar, self.numbers_universe)
+        fresh = AdditiveCostEnumerator(self.numbers_grammar, self.numbers_universe)
         fresh.run(7)
         for lhs in (bool, int):
             assert enumerated_costs(resumed, lhs) == enumerated_costs(fresh, lhs)
 
     def test_max_meanings(self):
-        enumerator = SemanticEnumerator(self.boolean_grammar, self.boolean_universe)
+        enumerator = AdditiveCostEnumerator(self.boolean_grammar, self.boolean_universe)
         enumerator.run(1000, max_meanings=50)
         assert len(enumerator.get_states()) == 50
         # the meanings found so far still have minimal costs, and resuming finds the rest
@@ -223,15 +226,79 @@ class TestEnumeration:
         }
 
     def test_invalid_cost(self):
-        with pytest.raises(ValueError):
-            SemanticEnumerator(
-                self.boolean_grammar,
-                self.boolean_universe,
-                cost=lambda rule: 0.5,
-            )
+        for invalid in (0, -1, math.inf):
+            with pytest.raises(ValueError):
+                AdditiveCostEnumerator(
+                    self.boolean_grammar,
+                    self.boolean_universe,
+                    cost=lambda rule: invalid,
+                )
+
+    def test_sparse_costs(self):
+        # large, sparse integer costs: only the costs that can occur are processed
+        rule_costs = {
+            "and": 1100,
+            "or": 1700,
+            "not": 300,
+            "x0": 1000,
+            "x1": 1300,
+            "x2": 2900,
+        }
+        cost = lambda rule: rule_costs[rule.name]
+        enumerator = AdditiveCostEnumerator(
+            self.boolean_grammar, self.boolean_universe, cost=cost
+        )
+        enumerator.run(8000)
+        # every rule costs at least 300, so every expression of cost at most 8000 has at most 26 nodes; but the
+        # brute force only needs the expressions of the meanings found, which have at most 8 nodes here
+        expected = brute_force_costs_by_size(
+            self.boolean_grammar, self.boolean_universe, 8, additive_cost(cost)
+        )
+        found = enumerated_costs(enumerator, bool)
+        assert (
+            max(len(expression) for expression in enumerator.get_expressions().values())
+            <= 8
+        )
+        for value, minimal_cost in found.items():
+            assert minimal_cost == expected[bool][value]
+        # and they agree with the general enumerator
+        general = GeneralCostEnumerator(
+            self.boolean_grammar, self.boolean_universe, combine=additive_cost(cost)
+        )
+        general.run(8000)
+        assert enumerated_costs(general, bool) == found
+
+    def test_real_valued_costs(self):
+        rule_costs = {
+            "and": 1.5,
+            "or": 0.75,
+            "not": 0.5,
+            "x0": 1.0,
+            "x1": 0.6,
+            "x2": 1.3,
+        }
+        cost = lambda rule: rule_costs[rule.name]
+        enumerator = AdditiveCostEnumerator(
+            self.boolean_grammar, self.boolean_universe, cost=cost
+        )
+        enumerator.run(4.0)
+        found = enumerated_costs(enumerator, bool)
+        # costs are added exactly, as fractions
+        assert all(
+            isinstance(minimal_cost, (int, Fraction)) for minimal_cost in found.values()
+        )
+        # every rule costs at least 0.5, so every expression of cost at most 4 has at most 8 nodes
+        expected = brute_force_costs_by_size(
+            self.boolean_grammar, self.boolean_universe, 8, additive_cost(cost)
+        )[bool]
+        assert found.keys() == {
+            value for value, c in expected.items() if c <= 4.0 + 1e-9
+        }
+        for value, minimal_cost in found.items():
+            assert float(minimal_cost) == pytest.approx(expected[value])
 
 
-class TestKnuthEnumeration:
+class TestGeneralCostEnumeration:
     boolean_grammar = TestEnumeration.boolean_grammar
     boolean_universe = TestEnumeration.boolean_universe
     numbers_grammar = TestEnumeration.numbers_grammar
@@ -254,9 +321,9 @@ class TestKnuthEnumeration:
             (self.boolean_grammar, self.boolean_universe),
             (self.numbers_grammar, self.numbers_universe),
         ):
-            levels = SemanticEnumerator(grammar, universe)
+            levels = AdditiveCostEnumerator(grammar, universe)
             levels.run(8)
-            knuth = KnuthEnumerator(grammar, universe)
+            knuth = GeneralCostEnumerator(grammar, universe)
             knuth.run(8)
             for lhs in {rule.lhs for rule in grammar.get_all_rules()}:
                 assert enumerated_costs(knuth, lhs) == enumerated_costs(levels, lhs)
@@ -271,7 +338,7 @@ class TestKnuthEnumeration:
             "x2": 1.3,
         }
         combine = additive_cost(lambda rule: rule_costs[rule.name])
-        enumerator = KnuthEnumerator(
+        enumerator = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=combine
         )
         enumerator.run(4.0)
@@ -282,7 +349,7 @@ class TestKnuthEnumeration:
         self.assert_costs_match(enumerated_costs(enumerator, bool), expected[bool], 4.0)
 
     def test_depth(self):
-        enumerator = KnuthEnumerator(
+        enumerator = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=depth_cost
         )
         enumerator.run(3)
@@ -300,7 +367,9 @@ class TestKnuthEnumeration:
                 Rule(rule.name, rule.lhs, rule.rhs, rule.func, weights[rule.name])
             )
         combine = additive_cost(negative_log_probability(grammar))
-        enumerator = KnuthEnumerator(grammar, self.boolean_universe, combine=combine)
+        enumerator = GeneralCostEnumerator(
+            grammar, self.boolean_universe, combine=combine
+        )
         enumerator.run(7.0)
         # every rule costs at least -log(4/12) > 1, so every expression of cost at most 7 has at most 6 nodes
         expected = brute_force_costs_by_size(grammar, self.boolean_universe, 6, combine)
@@ -313,7 +382,7 @@ class TestKnuthEnumeration:
 
     def test_zero_costs(self):
         combine = additive_cost(lambda rule: 0 if rule.name == "not" else 1)
-        enumerator = KnuthEnumerator(
+        enumerator = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=combine
         )
         enumerator.run(3)
@@ -325,19 +394,19 @@ class TestKnuthEnumeration:
 
     def test_resume(self):
         combine = additive_cost(lambda rule: 0.75 if rule.name == "or" else 1.0)
-        resumed = KnuthEnumerator(
+        resumed = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=combine
         )
         for max_cost in (1.0, 2.5, 3.0, 4.75, 6.0):
             resumed.run(max_cost)
-        fresh = KnuthEnumerator(
+        fresh = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=combine
         )
         fresh.run(6.0)
         assert enumerated_costs(resumed, bool) == enumerated_costs(fresh, bool)
 
     def test_saturation(self):
-        enumerator = KnuthEnumerator(self.boolean_grammar, self.boolean_universe)
+        enumerator = GeneralCostEnumerator(self.boolean_grammar, self.boolean_universe)
         enumerator.run(5)
         assert not enumerator.is_saturated
         enumerator.run(math.inf)
@@ -346,7 +415,7 @@ class TestKnuthEnumeration:
         assert len(enumerator.get_states()) == 2**8
 
     def test_max_meanings(self):
-        enumerator = KnuthEnumerator(self.boolean_grammar, self.boolean_universe)
+        enumerator = GeneralCostEnumerator(self.boolean_grammar, self.boolean_universe)
         enumerator.run(math.inf, max_meanings=50)
         assert len(enumerator.get_states()) == 50
         enumerator.run(7)
@@ -360,7 +429,7 @@ class TestKnuthEnumeration:
         def combine(rule, child_costs):
             return 1 if rule.name == "not" else 1 + sum(child_costs)
 
-        enumerator = KnuthEnumerator(
+        enumerator = GeneralCostEnumerator(
             self.boolean_grammar, self.boolean_universe, combine=combine
         )
         with pytest.raises(ValueError):
