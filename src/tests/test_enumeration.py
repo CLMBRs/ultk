@@ -182,6 +182,8 @@ class TestEnumeration:
 
     def test_saturation(self):
         enumerator = AdditiveCostEnumerator(self.boolean_grammar, self.boolean_universe)
+        # a fresh enumerator has found nothing yet, so it cannot be saturated
+        assert not enumerator.is_saturated
         enumerator.run(5)
         assert not enumerator.is_saturated
         enumerator.run(math.inf)
@@ -407,6 +409,8 @@ class TestGeneralCostEnumeration:
 
     def test_saturation(self):
         enumerator = GeneralCostEnumerator(self.boolean_grammar, self.boolean_universe)
+        # a fresh enumerator has found nothing yet, so it cannot be saturated
+        assert not enumerator.is_saturated
         enumerator.run(5)
         assert not enumerator.is_saturated
         enumerator.run(math.inf)

@@ -718,9 +718,15 @@ class GeneralCostEnumerator(_Enumerator):
         """Whether every expressible meaning has been found.
 
         This is the case once the queue is empty and no combination was cut off for costing too much, e.g. after
-        `run(max_cost=math.inf)` has returned (which, for a finite number of expressible meanings, it does).
+        `run(max_cost=math.inf)` has returned (which, for a finite number of expressible meanings, it does).  Before
+        the first call to `run`, nothing has been offered yet, so an enumerator is never saturated then.
         """
-        return not self._queue and not self._cut_off and not self._stopped_early
+        return (
+            self._combined_up_to > -inf
+            and not self._queue
+            and not self._cut_off
+            and not self._stopped_early
+        )
 
     def run(
         self,
