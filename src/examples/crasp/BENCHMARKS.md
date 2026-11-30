@@ -2,7 +2,7 @@
 
 These benchmarks measure enumerating C-RASP programs in order of size, over universes of *all* binary strings (alphabet {a, b}) up to some maximum length, with `ultk.language.grammar.enumeration.AdditiveCostEnumerator`.
 
-**In short:** directly over all 2,097,150 strings up to length 20, enumeration reaches programs of size 10 in about 1.5 minutes, and then runs out of memory.  But up to the sizes we can reach, longer strings barely distinguish more programs: enumerating over strings up to length 12 reaches size 16 in under 3 minutes, and every named language's minimal program found that way is also correct, and minimal, on all strings up to length 20.
+**In short:** directly over all 2,097,150 strings up to length 20, enumeration reaches programs of size 10 in about 2 minutes, and then runs out of memory.  But up to the sizes we can reach, longer strings barely distinguish more programs: enumerating over strings up to length 12 reaches size 16 in about 4 minutes, and every named language's minimal program found that way is also correct, and minimal, on all strings up to length 20.
 
 ## Contents
 
@@ -24,29 +24,27 @@ These benchmarks measure enumerating C-RASP programs in order of size, over univ
     - `packed`: `PackedCRASPRepresentation`, the same values with Booleans bit-packed and counts in the smallest integer type that holds them.
 
     Both compute values with the grammar's own rule functions (see `representations/prefix.py`), and give exactly the same results as each other and as `GrammaticalExpression.evaluate` (checked in `src/tests/test_crasp_example.py`).
-- **Machine**: a Linux cloud container with 4 vCPUs (Intel Xeon, 2.3 GHz) and 15 GB of memory, no swap; Python 3.13.18, numpy 2.3.5.  Enumeration is single-threaded.
+- **Machine**: a Linux cloud container with 4 vCPUs (reported as Intel Xeon @ 2.10 GHz) and 15 GB of memory, no swap; Python 3.13.18, numpy 2.3.5.  Enumeration is single-threaded.
 - **Limits**: each run was limited to 13.5 GB of virtual memory (`ulimit -v`), so running out of memory ends it cleanly.
 - **Measurements** (`scripts/benchmark.py`): for each size, the number of distinct meanings of each type found so far, the time spent enumerating (excluding setup, such as building the universe), and the peak memory of the process.  "Languages" counts distinct meanings of whole programs, i.e. distinct sets of accepted strings.
-- **Date and code**: 25 November 2026, at commit `dfea9cc`, on branch `claude/compassionate-knuth-ajfs9e`.
+- **Date and code**: 30 November 2026, at commit `3f32e08` (branch `claude/knuth-real-valued-costs`).
 
-**Absolute times depend on the machine.**  These are shared cloud machines, and the same command can run at quite different speeds on different days.  For example, on 30 November 2026, on a container reporting an Intel Xeon at 2.1 GHz, the same code (`dfea9cc`) took 31–33 s to reach size 14 over strings up to length 12, rather than the 21 s below.  Compare the ratios between runs (between sizes, universes or representations), which hold across machines, rather than the absolute times.  When adding results, record the commit and CPU of each run.
-
-Later commits that add per-value work (separating the `Booleans` and `Counts` value interfaces, and making arrays read-only) made that run about 10–15% slower again on the same machine (35–38 s), without changing the algorithm: every version computes exactly the same 904,682 candidate meanings.
+**Absolute times depend on the machine.**  These runs are on shared cloud machines, and the same code can run at quite different speeds on different ones (earlier runs of these benchmarks on a container reporting an Intel Xeon @ 2.30 GHz were up to 1.5 times faster).  The ratios between runs (between sizes, universes or representations) are more stable than the absolute times.  When updating these results, record the commit and CPU of the run.
 
 ## Results
 
 ### Strings up to length 20
 
-All 2,097,150 binary strings of length 1 to 20.  Building the universe takes about 20 seconds and 1.5 GB, not included below.
+All 2,097,150 binary strings of length 1 to 20.  Building the universe takes about 23 seconds and 1.5 GB, not included below.
 
 | Size ≤ | Languages | Count-valued sub-programs | Time, packed | Peak memory, packed | Time, basic | Peak memory, basic |
 |---:|---:|---:|---:|---:|---:|---:|
-| 5 | 9 | 42 | 0.6 s | 1.5 GB | 1.6 s | 2.2 GB |
-| 6 | 16 | 92 | 1.5 s | 1.6 GB | 4.2 s | 3.0 GB |
-| 7 | 29 | 239 | 4.3 s | 1.9 GB | 13 s | 5.4 GB |
-| 8 | 71 | 624 | 13 s | 2.7 GB | 41 s | 11.6 GB |
-| 9 | 147 | 1,526 | 37 s | 4.5 GB | out of memory | |
-| 10 | 300 | 3,908 | 94 s | 9.3 GB | | |
+| 5 | 9 | 42 | 0.7 s | 1.5 GB | 1.8 s | 2.2 GB |
+| 6 | 16 | 92 | 2.0 s | 1.6 GB | 5.1 s | 3.0 GB |
+| 7 | 29 | 239 | 5.7 s | 1.9 GB | 15 s | 5.4 GB |
+| 8 | 71 | 624 | 16 s | 2.7 GB | 43 s | 11.6 GB |
+| 9 | 147 | 1,526 | 42 s | 4.5 GB | out of memory | |
+| 10 | 300 | 3,908 | 120 s | 9.3 GB | | |
 | 11 | | | out of memory | | | |
 
 Size 11 would need about 10,000 count-valued sub-programs of about 2 MB each, or about 21 GB.
@@ -71,11 +69,11 @@ Time and peak memory to reach each size:
 
 | Size ≤ | *L* = 6 | *L* = 8 | *L* = 10 | *L* = 12 | *L* = 20 |
 |---:|---:|---:|---:|---:|---:|
-| 10 | 0.15 s, 0.1 GB | 0.17 s, 0.1 GB | 0.21 s, 0.1 GB | 0.33 s, 0.1 GB | 94 s, 9.3 GB |
-| 12 | 1.1 s, 0.1 GB | 1.3 s, 0.1 GB | 1.6 s, 0.1 GB | 2.5 s, 0.3 GB | |
-| 14 | 8.8 s, 0.2 GB | 9.9 s, 0.3 GB | 12 s, 0.5 GB | 21 s, 1.5 GB | |
-| 15 | | | | 57 s, 3.9 GB | |
-| 16 | | | | 155 s, 10.1 GB | |
+| 10 | 0.36 s, 0.1 GB | 0.29 s, 0.1 GB | 0.35 s, 0.1 GB | 0.69 s, 0.1 GB | 120 s, 9.3 GB |
+| 12 | 2.3 s, 0.1 GB | 2.4 s, 0.1 GB | 2.5 s, 0.1 GB | 4.4 s, 0.3 GB | |
+| 14 | 16 s, 0.2 GB | 17 s, 0.3 GB | 20 s, 0.5 GB | 34 s, 1.5 GB | |
+| 15 | | | | 97 s, 3.9 GB | |
+| 16 | | | | 255 s, 10.1 GB | |
 | 17 | | | | out of memory | |
 
 Runs for *L* ≤ 10 were stopped at size 14; *L* = 12 ran until it ran out of memory.
@@ -130,7 +128,7 @@ For example, `min(#a, #b) <= 2` holds of every string up to length 5, but not of
 ## Main findings
 
 1. **Memory, not time, is the limit.**  Almost all memory holds the values of count-valued sub-programs (about 90% of all meanings found), at about one byte per prefix even when packed, and their number grows by a factor of about 2.6 per unit of size.  Enumeration is single-threaded, so more cores would not help; on this 15 GB machine, the limit is size 10 over strings up to length 20, and size 16 over strings up to length 12.
-2. **The packed representation is about 3 times faster than the basic one, and uses much less memory**, over strings up to length 20 (e.g. 13 s and 2.7 GB versus 41 s and 11.6 GB to reach size 8, of which 1.5 GB is the universe itself).  It reaches size 10, where the basic one runs out of memory at size 9.
+2. **The packed representation is nearly 3 times faster than the basic one, and uses much less memory**, over strings up to length 20 (e.g. 16 s and 2.7 GB versus 43 s and 11.6 GB to reach size 8, of which 1.5 GB is the universe itself).  It reaches size 10, where the basic one runs out of memory at size 9.
 3. **For small programs, long strings add nothing.**  Over strings up to length 6 and up to length 20, enumeration finds exactly the same meanings, of every type, at every size up to 10.  A larger universe can only split meanings apart, never merge them, so equal counts mean the two universes group programs identically.  Up to size 14, strings up to length 10 and up to length 12 give the same languages.
 4. **The length needed grows slowly with program size**, roughly with the largest constant a program of that size can build: short strings cannot distinguish comparisons with constants that are larger than their counts can be (see the table above).
 5. **Recommended workflow for large universes**: enumerate over a moderate universe (strings up to length 10 or 12), and then check the programs of interest on the large one, as `find_named_languages --verify_length` does.  A program that passes the check is minimal for the large universe too.  This goes about 6 sizes further than enumerating over the large universe directly.
@@ -144,11 +142,11 @@ From the `src/examples` directory, with the project's environment (e.g. after `u
 uv run bash crasp/scripts/run_benchmarks.sh
 ```
 
-This runs every benchmark above (about 15 minutes on the machine described), writing the results to `outputs/benchmarks/`:
+This runs every benchmark above (about 13 minutes on the machine described), writing the results to `outputs/benchmarks/`:
 
 - `length_<L>_<representation>.jsonl`: one line per size, from `scripts/benchmark.py`.  The first line describes the run.  A run that ran out of memory ends without a line for the size it was working on.
 - `named_languages.json`: the minimal programs for the named languages, and the merged programs, from `scripts/find_named_languages.py`.
-- `programs_length_12.jsonl`: every program found over strings up to length 12 (about 7 MB, so not committed).
+- `programs_length_12.jsonl`: every program found over strings up to length 12 (about 7 MB).
 
 Individual runs, e.g.:
 
