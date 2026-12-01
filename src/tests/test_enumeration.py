@@ -537,6 +537,32 @@ class TestGeneralCostEnumeration:
         )
         assert depths.context_bound(int, 3) == 4
 
+    def test_target_max_meanings(self):
+        # `max_meanings` counts meanings of the target by default, not of the start symbol (which, as an `int` target
+        # does not need it, is never enumerated)
+        enumerator = GeneralCostEnumerator(
+            self.numbers_grammar, self.numbers_universe, target=int
+        )
+        enumerator.run(math.inf, max_meanings=5)
+        assert len(enumerator.get_states(int)) == 5
+        assert not enumerator.get_states(bool)
+
+    def test_target_saturation(self):
+        # an LHS which cannot be part of an expression of the target is skipped at every bound, so it neither prevents
+        # saturation nor is enumerated by `run(math.inf)` (here, it has infinitely many meanings)
+        grammar = Grammar(bool)
+        for rule in self.boolean_grammar.get_all_rules():
+            grammar.add_rule(rule)
+        grammar.add_rule(Rule("s", str, None, lambda *args: "s"))
+        grammar.add_rule(Rule("double", str, (str,), lambda text: text * 2))
+        for enumerator_class in (AdditiveCostEnumerator, GeneralCostEnumerator):
+            enumerator = enumerator_class(grammar, self.boolean_universe)
+            enumerator.run(100)
+            assert enumerator.is_saturated
+            enumerator.run(math.inf)
+            assert len(enumerator.get_states()) == 2**8
+            assert not enumerator.get_states(str)
+
     def test_saturation(self):
         enumerator = GeneralCostEnumerator(self.boolean_grammar, self.boolean_universe)
         # a fresh enumerator has found nothing yet, so it cannot be saturated

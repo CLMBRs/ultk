@@ -643,7 +643,8 @@ class AdditiveCostEnumerator(_Enumerator):
 
         Args:
             max_cost: the maximum cost of expressions to consider (may be `math.inf`, to run until saturated)
-            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the grammar's start symbol
+            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the target (or, with
+                `target=None`, to the grammar's start symbol)
             max_meanings: stop once this many meanings of `lhs` have been found
         """
         if lhs is None:
@@ -866,6 +867,10 @@ class GeneralCostEnumerator(_Enumerator):
             {} if self.target is None else self._compute_smallest_costs()
         )
         self._bounds: dict[Any, dict[float, float]] = defaultdict(dict)
+        # with a target: the LHSs which can be part of an expression of the target (the others are skipped entirely)
+        self._relevant: set | None = (
+            None if self.target is None else self._compute_relevant_lhss()
+        )
         # meanings which are not yet known to be minimal, with their cheapest expressions so far
         self._tentative: dict[Any, dict[Hashable, _Tentative]] = defaultdict(dict)
         # entries (cost, order, lhs, meaning); `order` breaks ties, and an entry is out of date when its cost is no
@@ -914,6 +919,31 @@ class GeneralCostEnumerator(_Enumerator):
                     smallest[rule.lhs] = cost
                     changed = True
         return smallest
+
+    def _compute_relevant_lhss(self) -> set:
+        """The LHSs which can be part of an expression of the target, i.e. whose context bound is finite.
+
+        These are the target itself, and the children of rules whose LHS is relevant and whose children all have
+        expressions.  Other LHSs are skipped entirely: their meanings are never needed, so (unlike meanings which are
+        only too expensive for the current bound) skipping them does not prevent saturation.
+
+        Returns:
+            the set of relevant LHSs
+        """
+        relevant = {self.target}
+        changed = True
+        while changed:
+            changed = False
+            for rule in self._rules:
+                if rule.lhs not in relevant or rule.rhs is None:
+                    continue
+                if any(self._smallest[child] == inf for child in rule.rhs):
+                    continue
+                for child in rule.rhs:
+                    if child not in relevant:
+                        relevant.add(child)
+                        changed = True
+        return relevant
 
     def context_bound(self, lhs: Any, cost: float) -> float:
         """The smallest cost of an expression of the target containing an expression of `lhs` costing `cost`.
@@ -1006,11 +1036,12 @@ class GeneralCostEnumerator(_Enumerator):
 
         Args:
             max_cost: the maximum cost of expressions to consider (may be `math.inf`)
-            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the grammar's start symbol
+            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the target (or, with
+                `target=None`, to the grammar's start symbol)
             max_meanings: stop once this many meanings of `lhs` have been found
         """
         if lhs is None:
-            lhs = self.grammar._start
+            lhs = self.grammar._start if self.target is None else self.target
         # 1. offer every combination costing at most max_cost that has not been offered yet
         if max_cost > self._combined_up_to:
             self._combine_up_to(max_cost)
@@ -1054,6 +1085,9 @@ class GeneralCostEnumerator(_Enumerator):
         # recomputed below: whether anything is cut off by the new bound
         self._cut_off = False
         for rule in self._rules:
+            if self._relevant is not None and rule.lhs not in self._relevant:
+                # never needed for the target, at any bound
+                continue
             if rule.rhs is None:
                 cost = self._checked_cost(rule, ())
                 priority = self.context_bound(rule.lhs, cost)
@@ -1113,6 +1147,9 @@ class GeneralCostEnumerator(_Enumerator):
         """
         # every rule, and every position in it, at which a meaning of this LHS can be a child
         for rule, position in self._uses[lhs]:
+            if self._relevant is not None and rule.lhs not in self._relevant:
+                # never needed for the target, at any bound
+                continue
             assert rule.rhs is not None
             # For each position, the candidate children ("pool"): the meaning itself at `position`, and otherwise the
             # minimal meanings of that position's LHS found before it (or, after `position`, up to and including it).
