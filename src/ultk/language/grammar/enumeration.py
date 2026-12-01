@@ -23,6 +23,11 @@ Dijkstra's algorithm to grammars: the cheapest meaning not yet known to be minim
     `CostFunction`), including costs which are not sums (e.g. depth) and rules which cost 0 (e.g. negative log
     probabilities, for an LHS with a single rule), and uses a priority queue.
 
+Usually only the meanings of one LHS are wanted: by default, the grammar's start symbol.  Both enumerators then only
+find the meanings of other LHSs as far as they can be part of an expression of that `target` within the cost bound,
+which can save most of the work (see "Targets" in the docstring of `AdditiveCostEnumerator`).  With `target=None`, they
+find every meaning of every LHS.
+
 Rather than build an expression tree for every candidate, the enumerators store, for each new meaning,
 a back-pointer (the rule used and the meanings of its children).  `GrammaticalExpression`s are built
 only at the end, and only for the minimal representatives.
@@ -57,7 +62,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import count, product
 from math import inf, isfinite
-from typing import Any, Callable, Generic, TypeVar
+from typing import Any, Callable, Generic, TypeVar, cast
 
 from ultk.language.grammar.grammar import Grammar, GrammaticalExpression, Rule
 from ultk.language.semantics import Meaning, Universe
@@ -76,6 +81,17 @@ non-negative rule costs) and `depth_cost` are superior functions.
 
 # returned by `_Enumerator._evaluate` when evaluation fails and errors are ignored
 _FAILED = object()
+
+
+class _StartSymbol:
+    """The default `target` of the enumerators, standing for the grammar's start symbol (so that `target=None` can
+    mean no target)."""
+
+    def __repr__(self) -> str:
+        return "<the grammar's start symbol>"
+
+
+_START_SYMBOL = _StartSymbol()
 
 
 def unit_cost(rule: Rule) -> int:
@@ -395,9 +411,10 @@ class AdditiveCostEnumerator(_Enumerator):
     """Enumerate the meanings expressible by a `Grammar`, together with a minimal-cost expression for each, where the
     cost of an expression is the sum of the positive costs of its rules.
 
-    Enumeration proceeds in order of increasing cost: `run(max_cost)` finds every meaning (of every LHS) that is
-    expressible with cost at most `max_cost`, together with its minimal cost.  `run` can be called again
-    with a larger `max_cost` to continue a previous enumeration.
+    Enumeration proceeds in order of increasing cost: `run(max_cost)` finds every meaning of the target LHS (by default,
+    the grammar's start symbol) that is expressible with cost at most `max_cost`, together with its minimal cost, and
+    the meanings of other LHSs which they may need (see "Targets" below).  `run` can be called again with a larger
+    `max_cost` to continue a previous enumeration.
 
     Meanings are found one cost level at a time.  At level `c`, every meaning with minimal cost less than `c` is already
     known, so for each rule, the enumerator combines known meanings whose costs add up to `c` minus the rule's cost:
@@ -419,6 +436,19 @@ class AdditiveCostEnumerator(_Enumerator):
 
     Ties between expressions of equal cost are broken deterministically: by the order in which rules were added to
     the grammar, and then by the order in which the meanings of the children were discovered.
+
+    **Targets.**  Usually only the meanings of one LHS are wanted, the `target` (by default, the grammar's start
+    symbol), and the meanings of other LHSs only matter as parts of them.  So the enumerator skips meanings which are
+    too expensive to be part of any expression of the target costing at most `max_cost`.  Every expression containing an
+    expression of LHS `X` costs at least its context cost: the smallest cost of the rest of an expression of the target
+    with a hole of type `X` (see `context_cost`).  So a meaning of `X` with minimal cost `c` is only needed if
+    `c + context_cost(X) <= max_cost`.  The enumerator then processes (LHS, cost) pairs in order of
+    `cost + context_cost(LHS)` (and then of cost), rather than of cost alone; children are still processed before
+    their parents, since the context cost of a child is at most the cost of its parent's rule and siblings plus the
+    context cost of its parent.  This is an instance of A* search, with the context cost as its (exact, syntactic)
+    heuristic.  For example, in a grammar where a count can only become a whole program inside a comparison inside
+    `accept` (e.g. `accept(<=(count, 1))`), counts have context cost 3, so `run(16)` only needs counts up to cost 13.
+    With `target=None`, every LHS has context cost 0, so every meaning of every LHS up to `max_cost` is found.
     """
 
     def __init__(
@@ -428,6 +458,7 @@ class AdditiveCostEnumerator(_Enumerator):
         cost: Callable[[Rule], float] = unit_cost,
         representation: MeaningRepresentation | None = None,
         ignore_errors: bool = False,
+        target: Any = _START_SYMBOL,
     ):
         """Create an AdditiveCostEnumerator.
 
@@ -438,6 +469,9 @@ class AdditiveCostEnumerator(_Enumerator):
             representation: an alternative representation of meanings, for speed; by default, `Meaning`s are used
             ignore_errors: if True, candidate expressions whose evaluation raises an Exception are skipped;
                 if False (the default), the Exception is raised
+            target: the LHS whose meanings are wanted (by default, the grammar's start symbol): meanings of other
+                LHSs are only found as far as they can be part of an expression of `target` costing at most `max_cost`
+                (see the class docstring).  If None, every meaning of every LHS is found.
         """
         super().__init__(grammar, universe, representation, ignore_errors)
         self._rule_costs: dict[str, int | Fraction] = {}
@@ -448,21 +482,135 @@ class AdditiveCostEnumerator(_Enumerator):
                     f"Rule costs must be positive, but rule {rule.name} has cost {rule_cost}."
                 )
             self._rule_costs[rule.name] = rule_cost
+        self.target = grammar._start if target is _START_SYMBOL else target
+        self._context_costs: dict[Any, int | Fraction | float] = (
+            defaultdict(int)
+            if self.target is None
+            else self._compute_context_costs(self.target)
+        )
+        # the rules that can be part of an expression of the target, with the (finite) context cost of their LHS, in
+        # decreasing order of that cost (so that, for a given priority, their costs increase), and otherwise in the
+        # order of the grammar
+        self._ordered_rules: list[tuple[Rule, int | Fraction]] = sorted(
+            (
+                (rule, cast(int | Fraction, self._context_costs[rule.lhs]))
+                for rule in self._rules
+                if self._context_costs[rule.lhs] < inf
+            ),
+            key=lambda rule_context: -rule_context[1],
+        )
         # lhs -> cost -> the meanings with that minimal cost, in order of discovery
         self._levels: dict[Any, dict[int | Fraction, list[Hashable]]] = defaultdict(
             lambda: defaultdict(list)
         )
         # lhs -> the costs at which it has meanings, in increasing order
         self._level_costs: dict[Any, list[int | Fraction]] = defaultdict(list)
-        # all cost levels up to and including this one have been completely processed
-        self._processed_cost: int | Fraction = 0
-        # all meanings with minimal cost at most this have been found
+        # every (LHS, cost) pair with cost + context cost of the LHS at most this has been completely processed
+        self._processed_priority: int | Fraction = 0
+        # all meanings of the target (or, with `target=None`, of every LHS) with minimal cost at most this have been
+        # found
         self._completed_cost: float | Fraction = 0
 
     @property
     def completed_cost(self) -> float | Fraction:
-        """All meanings with minimal cost at most this value have been found."""
+        """All meanings of the target (or, with `target=None`, of every LHS) with minimal cost at most this value have
+        been found.  For other LHSs, see `get_completed_cost`."""
         return self._completed_cost
+
+    def get_completed_cost(self, lhs: Any = None) -> float | Fraction:
+        """All meanings of `lhs` with minimal cost at most this value have been found.
+
+        This is `completed_cost` minus the context cost of `lhs` (see `context_cost`): meanings of `lhs` which cost more
+        cannot be part of an expression of the target costing at most `completed_cost`, so they are skipped.
+
+        Args:
+            lhs: defaults to the grammar's start symbol
+
+        Returns:
+            the cost up to which the meanings of `lhs` are complete (`-math.inf` if `lhs` cannot be part of an
+            expression of the target)
+        """
+        if lhs is None:
+            lhs = self.grammar._start
+        context = self._context_costs[lhs]
+        if context == inf:
+            return -inf
+        return self._completed_cost - context
+
+    def context_cost(self, lhs: Any) -> int | Fraction | float:
+        """The smallest cost of the rest of an expression of the target which contains an expression of `lhs`.
+
+        That is, the smallest cost of an expression of the target with a hole of type `lhs`, where the hole costs
+        nothing: every expression of the target that contains an expression of `lhs` costing `c` costs at least
+        `c + context_cost(lhs)`.  This depends only on the grammar and the rule costs, not on meanings.  It is 0 for
+        the target itself, and `math.inf` for an LHS which cannot be part of an expression of the target.  With
+        `target=None`, it is 0 for every LHS.
+
+        Args:
+            lhs: an LHS of the grammar
+
+        Returns:
+            the context cost of `lhs`
+        """
+        return self._context_costs[lhs]
+
+    def _compute_context_costs(self, target: Any) -> dict[Any, int | Fraction | float]:
+        """Compute the context cost of every LHS (see `context_cost`).
+
+        First, the smallest cost of any expression of each LHS is computed bottom-up, and then the context costs
+        top-down from the target; both are shortest-path problems with positive costs, solved by iterating to a fixed
+        point (Bellman-Ford): each round can only lower costs, and a minimal expression or context never needs to
+        repeat an LHS along a path, so this takes at most as many rounds as there are LHSs.
+
+        Args:
+            target: the LHS whose expressions are wanted
+
+        Returns:
+            a dictionary from every LHS to its context cost (`math.inf` if it cannot be part of an expression of the
+            target)
+        """
+        lhss = (
+            {rule.lhs for rule in self._rules}
+            | {child for rule in self._rules for child in rule.rhs or ()}
+            | {target}
+        )
+        # the smallest cost of any expression of each LHS
+        smallest: dict[Any, int | Fraction | float] = {lhs: inf for lhs in lhss}
+        changed = True
+        while changed:
+            changed = False
+            for rule in self._rules:
+                total = self._rule_costs[rule.name] + sum(
+                    smallest[child] for child in rule.rhs or ()
+                )
+                if total < smallest[rule.lhs]:
+                    smallest[rule.lhs] = total
+                    changed = True
+        context: dict[Any, int | Fraction | float] = {lhs: inf for lhs in lhss}
+        context[target] = 0
+        changed = True
+        while changed:
+            changed = False
+            for rule in self._rules:
+                if context[rule.lhs] == inf or rule.rhs is None:
+                    continue
+                children_total = sum(smallest[child] for child in rule.rhs)
+                for child in rule.rhs:
+                    # the rule, the other children at their cheapest, and the context of the rule's LHS
+                    total = (
+                        (
+                            self._rule_costs[rule.name]
+                            + children_total
+                            - smallest[child]
+                            + context[rule.lhs]
+                        )
+                        if smallest[child] < inf
+                        else inf
+                    )
+                    if total < context[child]:
+                        context[child] = total
+                        changed = True
+        return context
 
     @property
     def is_saturated(self) -> bool:
@@ -472,7 +620,7 @@ class AdditiveCostEnumerator(_Enumerator):
         level processed: every expression built from known meanings has then been considered, and any new meaning
         would need a child with a new meaning.
         """
-        return self._next_level() is None
+        return self._next_priority() is None
 
     def run(
         self,
@@ -483,30 +631,36 @@ class AdditiveCostEnumerator(_Enumerator):
         """Enumerate all meanings with minimal cost up to `max_cost`.
 
         Each iteration processes one cost level: the smallest cost above the last level processed at which some rule can
-        combine known meanings (see `_next_level`).  Enumeration stops when the next level costs more than `max_cost`,
-        when the grammar is saturated (there is no next level), or when `max_meanings` meanings of `lhs` have been
-        found.  In the last case, every meaning found so far still has its minimal cost, but not every meaning of that
-        cost need have been found.
+        combine known meanings (see `_next_priority`).  Enumeration stops when the next level costs more than
+        `max_cost`, when the grammar is saturated (there is no next level), or when `max_meanings` meanings of `lhs`
+        have been found.  In the last case, every meaning found so far still has its minimal cost, but not every meaning
+        of that cost need have been found.
+
+        With a `target`, levels are priorities, i.e. costs plus context costs (see the class docstring): at priority
+        `p`, each LHS `X` is processed at cost `p - context_cost(X)`, in increasing order of that cost.  So meanings of
+        the target are found up to `max_cost`, and meanings of other LHSs only up to `max_cost` minus their context
+        cost.
 
         Args:
             max_cost: the maximum cost of expressions to consider (may be `math.inf`, to run until saturated)
-            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the grammar's start symbol
+            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the target (or, with
+                `target=None`, to the grammar's start symbol)
             max_meanings: stop once this many meanings of `lhs` have been found
         """
         if lhs is None:
-            lhs = self.grammar._start
+            lhs = self.grammar._start if self.target is None else self.target
         while True:
-            level = self._next_level()
-            if level is None:
+            priority = self._next_priority()
+            if priority is None:
                 # saturated: no rule can make anything new
                 self._completed_cost = inf
                 return
-            if level > max_cost:
-                # no meaning has minimal cost strictly between the last level processed and this one
+            if priority > max_cost:
+                # no meaning has a priority strictly between the last one processed and this one
                 self._completed_cost = max(self._completed_cost, max_cost)
                 return
-            for rule in self._rules:
-                for _ in self._expand_rule(rule, level):
+            for rule, context in self._ordered_rules:
+                for _ in self._expand_rule(rule, priority - context):
                     if (
                         max_meanings is not None
                         and rule.lhs == lhs
@@ -515,30 +669,33 @@ class AdditiveCostEnumerator(_Enumerator):
                         # stopped partway through this level; resuming will redo it,
                         # which is correct because only new meanings are ever added
                         return
-            self._processed_cost = level
-            self._completed_cost = level
+            self._processed_priority = priority
+            self._completed_cost = priority
 
-    def _next_level(self) -> int | Fraction | None:
-        """The next cost level to process: the smallest cost above the last level processed of an expression made of
-        a rule and known meanings, or None if there is none (in which case the grammar is saturated).
+    def _next_priority(self) -> int | Fraction | None:
+        """The next level to process: the smallest priority (cost plus the context cost of its LHS) above the last one
+        processed of an expression made of a rule and known meanings, or None if there is none (in which case the
+        grammar is saturated).  With `target=None`, priorities are just costs.
 
-        No meaning can have a minimal cost strictly between the last level processed and this one: its minimal
-        expression would consist of a rule and children with known meanings (their costs are lower, so they were
-        processed), so its cost would be one of the totals considered here.
+        No meaning can have a priority strictly between the last one processed and this one: its minimal expression
+        would consist of a rule and children with known meanings (their priorities are no higher, so they were
+        processed), so its priority would be one of those considered here.
         """
         best: int | Fraction | None = None
-        for rule in self._rules:
+        for rule, context in self._ordered_rules:
             rule_cost = self._rule_costs[rule.name]
+            # this rule has been processed up to this cost
+            processed = self._processed_priority - context
             if rule.rhs is None:
-                total = rule_cost if rule_cost > self._processed_cost else None
+                total = rule_cost if rule_cost > processed else None
             else:
                 children = _min_sum_above(
                     [self._level_costs[child_lhs] for child_lhs in rule.rhs],
-                    self._processed_cost - rule_cost,
+                    processed - rule_cost,
                 )
                 total = None if children is None else rule_cost + children
-            if total is not None and (best is None or total < best):
-                best = total
+            if total is not None and (best is None or total + context < best):
+                best = total + context
         return best
 
     def _expand_rule(self, rule: Rule, cost: int | Fraction) -> Iterator[Hashable]:
@@ -651,8 +808,9 @@ class GeneralCostEnumerator(_Enumerator):
     with all minimal meanings found before it, by every rule in which it can be a child, and the results are added to
     the queue.  Each combination of children is considered exactly once.
 
-    Like `AdditiveCostEnumerator`, `run(max_cost)` finds every meaning (of every LHS) that is expressible with cost at most
-    `max_cost`, together with its minimal cost, and can be called again with a larger `max_cost`.  Combinations which
+    Like `AdditiveCostEnumerator`, `run(max_cost)` finds every meaning of the target LHS (by default, the grammar's
+    start symbol) that is expressible with cost at most `max_cost`, together with its minimal cost (see "Targets"
+    below), and can be called again with a larger `max_cost`.  Combinations which
     would cost more than `max_cost` are not evaluated: minimal meanings are kept in order of cost, so that their
     combinations can be cut off as soon as they get too expensive.
 
@@ -661,6 +819,16 @@ class GeneralCostEnumerator(_Enumerator):
     - The cost function is a superior function (see `CostFunction`).  In particular, costs must not be negative.
 
     Ties between expressions of equal cost are broken deterministically, by the order in which they were found.
+
+    **Targets.**  As for `AdditiveCostEnumerator`, only the meanings which can be part of an expression of the `target`
+    (by default, the grammar's start symbol) costing at most `max_cost` are found, and with `target=None`, every
+    meaning of every LHS is.  An expression of LHS `X` costing `c` can only be part of expressions of the target
+    costing at least `context_bound(X, c)`: the smallest cost of an expression of the target containing it, where
+    everything else in the expression is as cheap as any expression of its LHS can be (see `context_bound`).
+    Combinations whose context bound is more than `max_cost` are cut off, just like combinations costing more than
+    `max_cost` with `target=None`.  For example, with depth costs, if a count can only become a whole program inside a
+    comparison inside `accept`, a count of depth `d` can only be part of programs of depth at least `d + 2`.  Meanings
+    are still found in order of cost, so this does not change which meanings of the target are found, or their costs.
     """
 
     def __init__(
@@ -670,6 +838,7 @@ class GeneralCostEnumerator(_Enumerator):
         combine: CostFunction = additive_cost(unit_cost),
         representation: MeaningRepresentation | None = None,
         ignore_errors: bool = False,
+        target: Any = _START_SYMBOL,
     ):
         """Create a GeneralCostEnumerator.
 
@@ -681,14 +850,27 @@ class GeneralCostEnumerator(_Enumerator):
             representation: an alternative representation of meanings, for speed; by default, `Meaning`s are used
             ignore_errors: if True, candidate expressions whose evaluation raises an Exception are skipped;
                 if False (the default), the Exception is raised
+            target: the LHS whose meanings are wanted (by default, the grammar's start symbol): meanings of other
+                LHSs are only found as far as they can be part of an expression of `target` costing at most `max_cost`
+                (see the class docstring).  If None, every meaning of every LHS is found.
         """
         super().__init__(grammar, universe, representation, ignore_errors)
         self.combine = combine
+        self.target = grammar._start if target is _START_SYMBOL else target
         # for each LHS, the rules with a child of that LHS, and the positions of those children
         self._uses: dict[Any, list[tuple[Rule, int]]] = defaultdict(list)
         for rule in self._rules:
             for position, child_lhs in enumerate(rule.rhs or ()):
                 self._uses[child_lhs].append((rule, position))
+        # with a target: the smallest cost of any expression of each LHS, and the bounds computed so far
+        self._smallest: dict[Any, float] = (
+            {} if self.target is None else self._compute_smallest_costs()
+        )
+        self._bounds: dict[Any, dict[float, float]] = defaultdict(dict)
+        # with a target: the LHSs which can be part of an expression of the target (the others are skipped entirely)
+        self._relevant: set | None = (
+            None if self.target is None else self._compute_relevant_lhss()
+        )
         # meanings which are not yet known to be minimal, with their cheapest expressions so far
         self._tentative: dict[Any, dict[Hashable, _Tentative]] = defaultdict(dict)
         # entries (cost, order, lhs, meaning); `order` breaks ties, and an entry is out of date when its cost is no
@@ -710,8 +892,107 @@ class GeneralCostEnumerator(_Enumerator):
 
     @property
     def completed_cost(self) -> float:
-        """All meanings with minimal cost at most this value have been found."""
+        """All meanings of the target (or, with `target=None`, of every LHS) with minimal cost at most this value have
+        been found."""
         return self._completed_cost
+
+    def _compute_smallest_costs(self) -> dict[Any, float]:
+        """The smallest cost of any expression of each LHS, regardless of meaning.
+
+        This is a shortest-path problem over LHSs, solved by iterating to a fixed point (Bellman-Ford): each round can
+        only lower costs, and since costs are superior functions, a minimal expression never needs to repeat an LHS
+        along a path, so this takes at most as many rounds as there are LHSs.
+
+        Returns:
+            a dictionary from every LHS to the smallest cost of its expressions (`math.inf` if it has none)
+        """
+        smallest: dict[Any, float] = defaultdict(lambda: inf)
+        changed = True
+        while changed:
+            changed = False
+            for rule in self._rules:
+                child_costs = [smallest[child] for child in rule.rhs or ()]
+                if any(child_cost == inf for child_cost in child_costs):
+                    continue
+                cost = self._checked_cost(rule, child_costs)
+                if cost < smallest[rule.lhs]:
+                    smallest[rule.lhs] = cost
+                    changed = True
+        return smallest
+
+    def _compute_relevant_lhss(self) -> set:
+        """The LHSs which can be part of an expression of the target, i.e. whose context bound is finite.
+
+        These are the target itself, and the children of rules whose LHS is relevant and whose children all have
+        expressions.  Other LHSs are skipped entirely: their meanings are never needed, so (unlike meanings which are
+        only too expensive for the current bound) skipping them does not prevent saturation.
+
+        Returns:
+            the set of relevant LHSs
+        """
+        relevant = {self.target}
+        changed = True
+        while changed:
+            changed = False
+            for rule in self._rules:
+                if rule.lhs not in relevant or rule.rhs is None:
+                    continue
+                if any(self._smallest[child] == inf for child in rule.rhs):
+                    continue
+                for child in rule.rhs:
+                    if child not in relevant:
+                        relevant.add(child)
+                        changed = True
+        return relevant
+
+    def context_bound(self, lhs: Any, cost: float) -> float:
+        """The smallest cost of an expression of the target containing an expression of `lhs` costing `cost`.
+
+        That is, the cheapest way of putting such an expression into a context of the target, where every other part of
+        the context is as cheap as any expression of its LHS (regardless of meaning).  Since costs are superior
+        functions, this can be found with Dijkstra's algorithm over LHSs, starting from `lhs` with cost `cost`, where a
+        rule with a child of LHS `X` leads from `X` to the rule's LHS.  With `target=None`, it is `cost` itself.
+
+        Args:
+            lhs: the LHS of the expression
+            cost: the cost of the expression
+
+        Returns:
+            the context bound, which is at least `cost` (`math.inf` if `lhs` cannot be part of an expression of the
+            target)
+        """
+        if self.target is None:
+            return cost
+        bounds = self._bounds[lhs]
+        if cost not in bounds:
+            bounds[cost] = self._compute_context_bound(lhs, cost)
+        return bounds[cost]
+
+    def _compute_context_bound(self, lhs: Any, cost: float) -> float:
+        """Compute `context_bound(lhs, cost)`, with Dijkstra's algorithm over LHSs."""
+        best: dict[Any, float] = {lhs: cost}
+        queue: list[tuple[float, int, Any]] = [(cost, 0, lhs)]
+        order = count(1)
+        done: set = set()
+        while queue:
+            current, _, current_lhs = heapq.heappop(queue)
+            if current_lhs in done:
+                continue
+            if current_lhs == self.target:
+                return current
+            done.add(current_lhs)
+            for rule, position in self._uses[current_lhs]:
+                if rule.lhs in done:
+                    continue
+                child_costs = [self._smallest[child] for child in rule.rhs or ()]
+                child_costs[position] = current
+                if any(child_cost == inf for child_cost in child_costs):
+                    continue
+                parent = self.combine(rule, child_costs)
+                if parent < best.get(rule.lhs, inf):
+                    best[rule.lhs] = parent
+                    heapq.heappush(queue, (parent, next(order), rule.lhs))
+        return inf
 
     @property
     def is_saturated(self) -> bool:
@@ -755,11 +1036,12 @@ class GeneralCostEnumerator(_Enumerator):
 
         Args:
             max_cost: the maximum cost of expressions to consider (may be `math.inf`)
-            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the grammar's start symbol
+            lhs: the LHS whose meanings are counted for `max_meanings`; defaults to the target (or, with
+                `target=None`, to the grammar's start symbol)
             max_meanings: stop once this many meanings of `lhs` have been found
         """
         if lhs is None:
-            lhs = self.grammar._start
+            lhs = self.grammar._start if self.target is None else self.target
         # 1. offer every combination costing at most max_cost that has not been offered yet
         if max_cost > self._combined_up_to:
             self._combine_up_to(max_cost)
@@ -803,11 +1085,15 @@ class GeneralCostEnumerator(_Enumerator):
         # recomputed below: whether anything is cut off by the new bound
         self._cut_off = False
         for rule in self._rules:
+            if self._relevant is not None and rule.lhs not in self._relevant:
+                # never needed for the target, at any bound
+                continue
             if rule.rhs is None:
                 cost = self._checked_cost(rule, ())
-                if low < cost <= max_cost:
+                priority = self.context_bound(rule.lhs, cost)
+                if low < priority <= max_cost:
                     self._offer(rule, None, cost)
-                elif cost > max_cost:
+                elif priority > max_cost:
                     self._cut_off = True
         for index, (meaning_lhs, meaning, cost) in enumerate(self._minimal_order):
             self._combine_with(index, meaning_lhs, meaning, cost, low)
@@ -838,7 +1124,8 @@ class GeneralCostEnumerator(_Enumerator):
         self, index: int, lhs: Any, meaning: Hashable, cost: float, low: float
     ) -> None:
         """Offer every combination in which the `index`-th minimal meaning is a child, and every other child is a minimal
-        meaning found no later than it, which costs more than `low` and at most `_combined_up_to`.
+        meaning found no later than it, which costs more than `low` and at most `_combined_up_to` (with a target, whose
+        context bound does; see `context_bound`).
 
         A combination can only be offered once all its children are minimal, i.e. when the last of them becomes minimal,
         so each minimal meaning is responsible for the combinations in which it is the child found last.  But it may
@@ -860,6 +1147,9 @@ class GeneralCostEnumerator(_Enumerator):
         """
         # every rule, and every position in it, at which a meaning of this LHS can be a child
         for rule, position in self._uses[lhs]:
+            if self._relevant is not None and rule.lhs not in self._relevant:
+                # never needed for the target, at any bound
+                continue
             assert rule.rhs is not None
             # For each position, the candidate children ("pool"): the meaning itself at `position`, and otherwise the
             # minimal meanings of that position's LHS found before it (or, after `position`, up to and including it).
@@ -888,7 +1178,9 @@ class GeneralCostEnumerator(_Enumerator):
         low: float,
     ) -> None:
         """Offer every combination of one child from each pool which costs more than `low` and at most
-        `_combined_up_to`.  Each pool is the first `end` elements of a list of (meaning, cost) pairs.
+        `_combined_up_to` (with a target, whose context bound does; see `context_bound`).  Each pool is the first `end`
+        elements of a
+        list of (meaning, cost) pairs.
 
         Combinations are generated by choosing a child for each position in turn (`choose`), trying each pool's
         children in order.  Most combinations are usually too expensive, and the point of this method is to skip them
@@ -904,6 +1196,9 @@ class GeneralCostEnumerator(_Enumerator):
         position 1 with costs [1.0, 1.3, 1.4, ...], the combinations cost 4.9, 5.2, 5.3, ...; with a bound of 5, only
         the first is offered, and the loop stops at the second.
 
+        With a target, the same holds for the context bound of a combination instead of its cost, since the context
+        bound never gets smaller when the cost gets larger.
+
         Args:
             rule: the rule at the top of the combinations
             pools: the candidate children for each position of `rule.rhs`
@@ -911,6 +1206,8 @@ class GeneralCostEnumerator(_Enumerator):
         """
         high = self._combined_up_to
         combine = self.combine
+        lhs = rule.lhs
+        bounds = None if self.target is None else self._bounds[lhs]
         cheapest = [items[0][1] for items, _ in pools]
         # the children chosen so far, and their costs; positions not chosen yet hold the cheapest cost of their pool
         children: list[Hashable] = [None] * len(pools)
@@ -926,7 +1223,15 @@ class GeneralCostEnumerator(_Enumerator):
                 # The cheapest combination with this child (later positions hold their cheapest costs); at the last
                 # position, it is the cost of the combination itself.
                 cost = combine(rule, costs)
-                if cost > high:
+                # with a target, compare the context bound instead of the cost (looking it up directly, as this is the
+                # inner loop)
+                if bounds is not None:
+                    priority = bounds.get(cost)
+                    if priority is None:
+                        priority = self.context_bound(lhs, cost)
+                else:
+                    priority = cost
+                if priority > high:
                     # too expensive, and so is every later child in this pool: stop, and remember that the bound cut
                     # something off (see `is_saturated`)
                     self._cut_off = True
@@ -942,7 +1247,7 @@ class GeneralCostEnumerator(_Enumerator):
                         f"of cost {costs} costs {cost}."
                     )
                 # combinations costing at most `low` were already offered by an earlier call (see `_combine_up_to`)
-                if low < cost:
+                if low < priority:
                     self._offer(rule, tuple(children), cost)
             # restore this position's cheapest cost, for the next choice at earlier positions
             costs[position] = cheapest[position]

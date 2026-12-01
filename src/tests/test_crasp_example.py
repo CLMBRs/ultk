@@ -251,3 +251,40 @@ class TestCRASPExample:
             knuth.run(10)
             for lhs in (bool, Booleans, Counts):
                 assert knuth.get_costs(lhs) == levels.get_costs(lhs)
+
+    def test_target(self):
+        # a count can only become a program inside a comparison (with another count) inside `accept`, and a predicate
+        # only inside `accept`
+        enumerator = AdditiveCostEnumerator(
+            self.grammar,
+            self.universe,
+            representation=PackedCRASPRepresentation(self.universe),
+            target=bool,
+        )
+        assert enumerator.context_cost(Booleans) == 1
+        assert enumerator.context_cost(Counts) == 3
+        # with a target, the programs, their costs and their minimal expressions are the same, for both enumerators,
+        # with fewer counts
+        full = AdditiveCostEnumerator(
+            self.grammar,
+            self.universe,
+            representation=PackedCRASPRepresentation(self.universe),
+            target=None,
+        )
+        full.run(11)
+        general = GeneralCostEnumerator(
+            self.grammar,
+            self.universe,
+            representation=PackedCRASPRepresentation(self.universe),
+            target=bool,
+        )
+        for max_cost in (5, 11):
+            enumerator.run(max_cost)
+            general.run(max_cost)
+        expected = [str(expression) for expression in full.get_expressions().values()]
+        for targeted in (enumerator, general):
+            assert targeted.get_costs() == full.get_costs()
+            assert len(targeted.get_states(Counts)) < len(full.get_states(Counts))
+        assert [
+            str(expression) for expression in enumerator.get_expressions().values()
+        ] == expected

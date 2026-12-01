@@ -138,7 +138,10 @@ class TestEnumeration:
         assert enumerated_costs(enumerator, bool) == expected[bool]
 
     def test_minimal_costs_multiple_types(self):
-        enumerator = AdditiveCostEnumerator(self.numbers_grammar, self.numbers_universe)
+        # with no target, every meaning of every LHS is found
+        enumerator = AdditiveCostEnumerator(
+            self.numbers_grammar, self.numbers_universe, target=None
+        )
         enumerator.run(7)
         expected = brute_force_costs(self.numbers_grammar, self.numbers_universe, 7)
         for lhs in (bool, int):
@@ -299,6 +302,94 @@ class TestEnumeration:
         for value, minimal_cost in found.items():
             assert float(minimal_cost) == pytest.approx(expected[value])
 
+    @staticmethod
+    def targeted_grammar() -> Grammar:
+        """The numbers grammar, plus an LHS (`str`) which cannot be part of an expression of the start symbol."""
+        grammar = Grammar(bool)
+        for rule in TestEnumeration.numbers_grammar.get_all_rules():
+            grammar.add_rule(rule)
+        grammar.add_rule(Rule("s", str, None, lambda *args: "s"))
+        grammar.add_rule(Rule("double", str, (str,), lambda text: text * 2))
+        return grammar
+
+    def test_target(self):
+        grammar = self.targeted_grammar()
+        real_costs = {">": 1.5, "+": 0.5, "n": 1.25}
+        for cost, max_cost, steps in (
+            (unit_cost, 9, (3, 4, 7, 9)),
+            (lambda rule: real_costs.get(rule.name, 1), 7.5, (2, 5.25, 7.5)),
+        ):
+            full = AdditiveCostEnumerator(
+                grammar, self.numbers_universe, cost=cost, target=None
+            )
+            full.run(max_cost)
+            targeted = AdditiveCostEnumerator(
+                grammar, self.numbers_universe, cost=cost, target=bool
+            )
+            for step in steps:
+                targeted.run(step)
+            # the target's meanings, costs and minimal expressions are exactly those found without a target
+            assert enumerated_costs(targeted, bool) == enumerated_costs(full, bool)
+            assert [
+                str(expression) for expression in targeted.get_expressions().values()
+            ] == [str(expression) for expression in full.get_expressions().values()]
+            # other LHSs are complete up to `get_completed_cost`, and nothing more expensive is found
+            completed = targeted.get_completed_cost(int)
+            assert completed == max_cost - targeted.context_cost(int)
+            assert enumerated_costs(targeted, int) == {
+                value: c
+                for value, c in enumerated_costs(full, int).items()
+                if c <= completed
+            }
+            assert len(enumerated_costs(targeted, int)) < len(
+                enumerated_costs(full, int)
+            )
+            # an LHS which cannot be part of an expression of the target is skipped
+            assert targeted.context_cost(str) == math.inf
+            assert targeted.get_completed_cost(str) == -math.inf
+            assert not targeted.get_states(str)
+            assert full.get_states(str)
+        # with unit costs, an int needs at least `>` and another int to become a bool
+        enumerator = AdditiveCostEnumerator(grammar, self.numbers_universe, target=bool)
+        assert enumerator.context_cost(bool) == 0
+        assert enumerator.context_cost(int) == 2
+
+    def test_default_target(self):
+        # by default, the target is the grammar's start symbol; `target=None` means no target
+        grammar = self.targeted_grammar()
+        for enumerator_class in (AdditiveCostEnumerator, GeneralCostEnumerator):
+            default = enumerator_class(grammar, self.numbers_universe)
+            assert default.target is bool
+            default.run(6)
+            explicit = enumerator_class(grammar, self.numbers_universe, target=bool)
+            explicit.run(6)
+            for lhs in (bool, int, str):
+                assert enumerated_costs(default, lhs) == enumerated_costs(explicit, lhs)
+            assert (
+                enumerator_class(grammar, self.numbers_universe, target=None).target
+                is None
+            )
+
+    def test_target_max_meanings(self):
+        grammar = self.targeted_grammar()
+        targeted = AdditiveCostEnumerator(grammar, self.numbers_universe, target=bool)
+        targeted.run(1000, max_meanings=5)
+        assert len(targeted.get_states()) == 5
+        targeted.run(8)
+        full = AdditiveCostEnumerator(grammar, self.numbers_universe, target=None)
+        full.run(8)
+        assert enumerated_costs(targeted, bool) == enumerated_costs(full, bool)
+
+    def test_minimal_expressions_with_target(self):
+        # `Grammar.get_minimal_expressions` only enumerates what its `lhs` needs, with the same result
+        grammar = self.targeted_grammar()
+        expressions = grammar.get_minimal_expressions(self.numbers_universe, max_cost=7)
+        full = AdditiveCostEnumerator(grammar, self.numbers_universe, target=None)
+        full.run(7)
+        assert [str(expression) for expression in expressions.values()] == [
+            str(expression) for expression in full.get_expressions().values()
+        ]
+
 
 class TestGeneralCostEnumeration:
     boolean_grammar = TestEnumeration.boolean_grammar
@@ -406,6 +497,71 @@ class TestGeneralCostEnumeration:
         )
         fresh.run(6.0)
         assert enumerated_costs(resumed, bool) == enumerated_costs(fresh, bool)
+
+    def test_target(self):
+        grammar = TestEnumeration.targeted_grammar()
+        for combine, max_cost, steps in (
+            (additive_cost(unit_cost), 8, (2, 5, 8)),
+            (depth_cost, 4, (1, 3, 4)),
+            (
+                additive_cost(lambda rule: {"+": 0.5, ">": 0}.get(rule.name, 1)),
+                4.5,
+                (1.5, 4.5),
+            ),
+        ):
+            full = GeneralCostEnumerator(
+                grammar, self.numbers_universe, combine=combine, target=None
+            )
+            full.run(max_cost)
+            targeted = GeneralCostEnumerator(
+                grammar, self.numbers_universe, combine=combine, target=bool
+            )
+            for step in steps:
+                targeted.run(step)
+            assert enumerated_costs(targeted, bool) == enumerated_costs(full, bool)
+            # only the ints which can be part of a bool costing at most `max_cost` are found
+            found = enumerated_costs(targeted, int)
+            assert len(found) < len(enumerated_costs(full, int))
+            for value, cost in enumerated_costs(full, int).items():
+                if targeted.context_bound(int, cost) <= max_cost:
+                    assert found[value] == cost
+            assert targeted.context_bound(str, 1) == math.inf
+            assert not targeted.get_states(str)
+        # an int of size c needs `>` and another int to become a bool, which then has size at least c + 2, and depth
+        # at least one more than the int's
+        sizes = GeneralCostEnumerator(grammar, self.numbers_universe, target=bool)
+        assert sizes.context_bound(int, 3) == 5
+        assert sizes.context_bound(bool, 3) == 3
+        depths = GeneralCostEnumerator(
+            grammar, self.numbers_universe, combine=depth_cost, target=bool
+        )
+        assert depths.context_bound(int, 3) == 4
+
+    def test_target_max_meanings(self):
+        # `max_meanings` counts meanings of the target by default, not of the start symbol (which, as an `int` target
+        # does not need it, is never enumerated)
+        enumerator = GeneralCostEnumerator(
+            self.numbers_grammar, self.numbers_universe, target=int
+        )
+        enumerator.run(math.inf, max_meanings=5)
+        assert len(enumerator.get_states(int)) == 5
+        assert not enumerator.get_states(bool)
+
+    def test_target_saturation(self):
+        # an LHS which cannot be part of an expression of the target is skipped at every bound, so it neither prevents
+        # saturation nor is enumerated by `run(math.inf)` (here, it has infinitely many meanings)
+        grammar = Grammar(bool)
+        for rule in self.boolean_grammar.get_all_rules():
+            grammar.add_rule(rule)
+        grammar.add_rule(Rule("s", str, None, lambda *args: "s"))
+        grammar.add_rule(Rule("double", str, (str,), lambda text: text * 2))
+        for enumerator_class in (AdditiveCostEnumerator, GeneralCostEnumerator):
+            enumerator = enumerator_class(grammar, self.boolean_universe)
+            enumerator.run(100)
+            assert enumerator.is_saturated
+            enumerator.run(math.inf)
+            assert len(enumerator.get_states()) == 2**8
+            assert not enumerator.get_states(str)
 
     def test_saturation(self):
         enumerator = GeneralCostEnumerator(self.boolean_grammar, self.boolean_universe)
