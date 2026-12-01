@@ -56,6 +56,20 @@ class TestGrammar:
         for rule in enumed_grammar:
             print(rule)
 
+    def test_unique_expressions_max_size(self):
+        arguments = dict(
+            depth=3,
+            unique_key=lambda expr: expr.evaluate(TestGrammar.universe),
+            compare_func=lambda e1, e2: len(e1) < len(e2),
+        )
+        unlimited = TestGrammar.grammar.get_unique_expressions(**arguments)
+        assert len(unlimited) > 2
+        limited = TestGrammar.grammar.get_unique_expressions(max_size=2, **arguments)
+        assert len(limited) == 2
+
+    def test_iterate_rules(self):
+        assert dict(TestGrammar.grammar) == TestGrammar.grammar._rules_by_name
+
     def test_evaluate_new_universe(self):
         parsed_expression = TestGrammar.grammar.parse(TestGrammar.geq2_expr_str)
         parsed_expression.evaluate(TestGrammar.universe)

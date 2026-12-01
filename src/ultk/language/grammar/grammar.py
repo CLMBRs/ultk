@@ -367,11 +367,6 @@ class Grammar:
         # Return an iterator object
         return iter(self._rules_by_name.items())
 
-    def __next__(self):
-        # Return the next rule in the iterator
-        # Raise StopIteration if there are no more rules
-        raise StopIteration
-
     def __or__(self, other: "Grammar") -> "Grammar":
         # Combine two grammars into one, with the same start symbol.
         if self._start != other._start:
@@ -642,7 +637,8 @@ class Grammar:
         This is a wrapper around `enumerate`, but which produces the dictionary of key->Expression entries
         and returns it.  (`enumerate` is a generator with side effects).
 
-        For Args, see the docstring for `enumerate`.
+        For Args, see the docstring for `enumerate`.  In addition, enumeration stops once `max_size` unique
+        expressions of `lhs` have been found.
 
         Note: if you additionally want to store _all_ expressions, and not just the unique ones, you should
         directly use `enumerate`.
@@ -666,9 +662,8 @@ class Grammar:
             lhs=lhs,
             uniqueness_args=uniqueness_args,
         ):
-            if len(unique_dict) == max_size:
+            if len(unique_dict[lhs]) >= max_size:
                 break
-            pass
         return unique_dict[lhs]
 
     def get_minimal_expressions(
