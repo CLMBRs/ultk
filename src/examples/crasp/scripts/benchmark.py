@@ -4,6 +4,10 @@ For each program size, writes one line of JSON with the number of distinct meani
 of candidate meanings computed at that size, the time taken, and the peak memory used.  Optionally, also saves every
 program found (with how many strings of each length it accepts), for `find_named_languages`.
 
+By default, only the programs' meanings are enumerated completely: sub-programs are only enumerated as far as they can be
+part of a program within the size bound (see the `target` of `AdditiveCostEnumerator`), so the counts of predicates
+(`P`) and counts (`C`) are of those needed.  With `--no_target`, every meaning of every type is enumerated.
+
 Enumeration stops after `--max_cost`, after a size that took longer than `--level_time_budget` seconds, or when it runs out
 of memory (which can be capped with e.g. `ulimit -v`).  See `BENCHMARKS.md` for results.
 
@@ -92,6 +96,11 @@ def get_args() -> argparse.Namespace:
         help="how meanings are represented during enumeration",
     )
     parser.add_argument(
+        "--no_target",
+        action="store_true",
+        help="enumerate every meaning of every type, rather than only those needed for programs",
+    )
+    parser.add_argument(
         "--level_time_budget",
         type=float,
         default=float("inf"),
@@ -133,12 +142,14 @@ if __name__ == "__main__":
             if args.representation == "meaning"
             else REPRESENTATIONS[args.representation](universe)
         ),
+        target=None if args.no_target else bool,
     )
     counter = CountingRepresentation(enumerator.representation)
     enumerator.representation = counter
     setup = {
         "max_length": args.max_length,
         "representation": args.representation,
+        "target": not args.no_target,
         "strings": len(universe),
         "setup_seconds": round(time.time() - start, 2),
     }
