@@ -269,6 +269,7 @@ class TestCRASPExample:
             self.grammar,
             self.universe,
             representation=PackedCRASPRepresentation(self.universe),
+            target=None,
         )
         full.run(11)
         general = GeneralCostEnumerator(

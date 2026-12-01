@@ -44,7 +44,7 @@ if __name__ == "__main__":
         else REPRESENTATIONS[args.representation](universe)
     )
     enumerator = AdditiveCostEnumerator(
-        grammar, universe, representation=representation, target=bool
+        grammar, universe, representation=representation
     )
 
     start = time.time()

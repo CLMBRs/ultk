@@ -5,7 +5,7 @@ of candidate meanings computed at that size, the time taken, and the peak memory
 program found (with how many strings of each length it accepts), for `find_named_languages`.
 
 By default, only the programs' meanings are enumerated completely: sub-programs are only enumerated as far as they can be
-part of a program within the size bound (see the `target` of `AdditiveCostEnumerator`), so the counts of predicates
+part of a program within the size bound (the default `target` of `AdditiveCostEnumerator`), so the counts of predicates
 (`P`) and counts (`C`) are of those needed.  With `--no_target`, every meaning of every type is enumerated.
 
 Enumeration stops after `--max_cost`, after a size that took longer than `--level_time_budget` seconds, or when it runs out
