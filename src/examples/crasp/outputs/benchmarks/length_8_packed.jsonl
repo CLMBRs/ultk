@@ -1,15 +1,20 @@
-{"max_length": 8, "representation": "packed", "strings": 510, "setup_seconds": 0.0}
-{"size": 1, "languages": 0, "P": 3, "C": 1, "candidates": 4, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
-{"size": 2, "languages": 3, "P": 4, "C": 4, "candidates": 9, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
-{"size": 3, "languages": 4, "P": 4, "C": 6, "candidates": 17, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
-{"size": 4, "languages": 4, "P": 9, "C": 19, "candidates": 39, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
-{"size": 5, "languages": 9, "P": 16, "C": 42, "candidates": 100, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
-{"size": 6, "languages": 16, "P": 29, "C": 92, "candidates": 286, "level_seconds": 0.0, "total_seconds": 0.01, "peak_memory_gb": 0.07}
-{"size": 7, "languages": 29, "P": 71, "C": 239, "candidates": 863, "level_seconds": 0.01, "total_seconds": 0.02, "peak_memory_gb": 0.07}
-{"size": 8, "languages": 71, "P": 147, "C": 624, "candidates": 2127, "level_seconds": 0.02, "total_seconds": 0.04, "peak_memory_gb": 0.07}
-{"size": 9, "languages": 147, "P": 300, "C": 1526, "candidates": 5924, "level_seconds": 0.08, "total_seconds": 0.12, "peak_memory_gb": 0.07}
-{"size": 10, "languages": 300, "P": 635, "C": 3908, "candidates": 16575, "level_seconds": 0.17, "total_seconds": 0.29, "peak_memory_gb": 0.07}
-{"size": 11, "languages": 635, "P": 1516, "C": 10113, "candidates": 44517, "level_seconds": 0.47, "total_seconds": 0.76, "peak_memory_gb": 0.08}
-{"size": 12, "languages": 1516, "P": 3378, "C": 26114, "candidates": 120789, "level_seconds": 1.62, "total_seconds": 2.39, "peak_memory_gb": 0.09}
-{"size": 13, "languages": 3378, "P": 7628, "C": 67484, "candidates": 332820, "level_seconds": 3.7, "total_seconds": 6.09, "peak_memory_gb": 0.13}
-{"size": 14, "languages": 7628, "P": 17940, "C": 176485, "candidates": 904213, "level_seconds": 10.69, "total_seconds": 16.77, "peak_memory_gb": 0.25}
+{"max_length": 8, "representation": "packed", "target": true, "strings": 510, "setup_seconds": 0.0}
+{"size": 1, "languages": 0, "P": 0, "C": 0, "candidates": 0, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 2, "languages": 3, "P": 3, "C": 0, "candidates": 6, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 3, "languages": 4, "P": 4, "C": 0, "candidates": 4, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 4, "languages": 4, "P": 4, "C": 1, "candidates": 12, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 5, "languages": 9, "P": 9, "C": 4, "candidates": 20, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 6, "languages": 16, "P": 16, "C": 6, "candidates": 31, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 7, "languages": 29, "P": 29, "C": 19, "candidates": 115, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 8, "languages": 71, "P": 71, "C": 42, "candidates": 311, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 0.07}
+{"size": 9, "languages": 147, "P": 147, "C": 92, "candidates": 704, "level_seconds": 0.0, "total_seconds": 0.01, "peak_memory_gb": 0.07}
+{"size": 10, "languages": 300, "P": 300, "C": 239, "candidates": 2044, "level_seconds": 0.01, "total_seconds": 0.02, "peak_memory_gb": 0.07}
+{"size": 11, "languages": 635, "P": 635, "C": 624, "candidates": 5209, "level_seconds": 0.03, "total_seconds": 0.06, "peak_memory_gb": 0.07}
+{"size": 12, "languages": 1516, "P": 1516, "C": 1526, "candidates": 13610, "level_seconds": 0.1, "total_seconds": 0.15, "peak_memory_gb": 0.07}
+{"size": 13, "languages": 3378, "P": 3378, "C": 3908, "candidates": 36708, "level_seconds": 0.26, "total_seconds": 0.41, "peak_memory_gb": 0.07}
+{"size": 14, "languages": 7628, "P": 7628, "C": 10113, "candidates": 99234, "level_seconds": 0.68, "total_seconds": 1.09, "peak_memory_gb": 0.08}
+{"size": 15, "languages": 17940, "P": 17940, "C": 26114, "candidates": 264075, "level_seconds": 1.9, "total_seconds": 2.98, "peak_memory_gb": 0.11}
+{"size": 16, "languages": 42291, "P": 42291, "C": 67484, "candidates": 712259, "level_seconds": 5.75, "total_seconds": 8.73, "peak_memory_gb": 0.17}
+{"size": 17, "languages": 98902, "P": 98902, "C": 176485, "candidates": 1924185, "level_seconds": 15.74, "total_seconds": 24.47, "peak_memory_gb": 0.34}
+{"size": 18, "languages": 234747, "P": 234747, "C": 462923, "candidates": 5195210, "level_seconds": 45.35, "total_seconds": 69.82, "peak_memory_gb": 0.73}
+{"size": 19, "languages": 556413, "P": 556413, "C": 1209848, "candidates": 14026483, "level_seconds": 112.72, "total_seconds": 182.54, "peak_memory_gb": 1.7}

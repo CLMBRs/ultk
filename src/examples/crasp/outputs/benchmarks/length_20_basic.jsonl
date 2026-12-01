@@ -1,9 +1,11 @@
-{"max_length": 20, "representation": "basic", "strings": 2097150, "setup_seconds": 22.86}
-{"size": 1, "languages": 0, "P": 3, "C": 1, "candidates": 4, "level_seconds": 0.02, "total_seconds": 0.02, "peak_memory_gb": 1.49}
-{"size": 2, "languages": 3, "P": 4, "C": 4, "candidates": 9, "level_seconds": 0.08, "total_seconds": 0.1, "peak_memory_gb": 1.5}
-{"size": 3, "languages": 4, "P": 4, "C": 6, "candidates": 17, "level_seconds": 0.09, "total_seconds": 0.19, "peak_memory_gb": 1.53}
-{"size": 4, "languages": 4, "P": 9, "C": 19, "candidates": 39, "level_seconds": 0.47, "total_seconds": 0.66, "peak_memory_gb": 1.76}
-{"size": 5, "languages": 9, "P": 16, "C": 42, "candidates": 100, "level_seconds": 1.17, "total_seconds": 1.83, "peak_memory_gb": 2.15}
-{"size": 6, "languages": 16, "P": 29, "C": 92, "candidates": 286, "level_seconds": 3.25, "total_seconds": 5.08, "peak_memory_gb": 2.97}
-{"size": 7, "languages": 29, "P": 71, "C": 239, "candidates": 863, "level_seconds": 10.0, "total_seconds": 15.08, "peak_memory_gb": 5.38}
-{"size": 8, "languages": 71, "P": 147, "C": 624, "candidates": 2127, "level_seconds": 27.72, "total_seconds": 42.8, "peak_memory_gb": 11.63}
+{"max_length": 20, "representation": "basic", "target": true, "strings": 2097150, "setup_seconds": 24.63}
+{"size": 1, "languages": 0, "P": 0, "C": 0, "candidates": 0, "level_seconds": 0.0, "total_seconds": 0.0, "peak_memory_gb": 1.5}
+{"size": 2, "languages": 3, "P": 3, "C": 0, "candidates": 6, "level_seconds": 0.03, "total_seconds": 0.03, "peak_memory_gb": 1.5}
+{"size": 3, "languages": 4, "P": 4, "C": 0, "candidates": 4, "level_seconds": 0.01, "total_seconds": 0.05, "peak_memory_gb": 1.5}
+{"size": 4, "languages": 4, "P": 4, "C": 1, "candidates": 12, "level_seconds": 0.04, "total_seconds": 0.09, "peak_memory_gb": 1.5}
+{"size": 5, "languages": 9, "P": 9, "C": 4, "candidates": 20, "level_seconds": 0.18, "total_seconds": 0.27, "peak_memory_gb": 1.5}
+{"size": 6, "languages": 16, "P": 16, "C": 6, "candidates": 31, "level_seconds": 0.23, "total_seconds": 0.5, "peak_memory_gb": 1.56}
+{"size": 7, "languages": 29, "P": 29, "C": 19, "candidates": 115, "level_seconds": 0.95, "total_seconds": 1.45, "peak_memory_gb": 1.8}
+{"size": 8, "languages": 71, "P": 71, "C": 42, "candidates": 311, "level_seconds": 2.75, "total_seconds": 4.2, "peak_memory_gb": 2.33}
+{"size": 9, "languages": 147, "P": 147, "C": 92, "candidates": 704, "level_seconds": 6.48, "total_seconds": 10.68, "peak_memory_gb": 3.41}
+{"size": 10, "languages": 300, "P": 300, "C": 239, "candidates": 2044, "level_seconds": 20.48, "total_seconds": 31.16, "peak_memory_gb": 6.31}
