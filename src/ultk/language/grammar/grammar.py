@@ -691,8 +691,10 @@ class Grammar:
         length (`len`), so this is the analog of calling `get_unique_expressions` with
         `unique_key=lambda expr: expr.evaluate(universe)` and `compare_func=lambda e1, e2: len(e1) < len(e2)`.
 
-        This is a wrapper around `ultk.language.grammar.enumeration.AdditiveCostEnumerator`; see that class for
-        more details, including how to continue an enumeration to a higher cost.
+        This is a wrapper around `ultk.language.grammar.enumeration.AdditiveCostEnumerator`, with `lhs` as its
+        target, so that meanings of other LHSs are only found as far as they can be part of an expression of `lhs`
+        costing at most `max_cost`; see that class for more details, including how to continue an enumeration to a
+        higher cost.
 
         Args:
             universe: the universe over which to evaluate expressions
@@ -719,6 +721,7 @@ class Grammar:
             cost=cost or unit_cost,
             representation=representation,
             ignore_errors=ignore_errors,
+            target=lhs,
         )
         enumerator.run(max_cost, lhs=lhs, max_meanings=max_meanings)
         return enumerator.get_expressions(lhs)
