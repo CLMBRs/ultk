@@ -15,3 +15,6 @@ build/
 
 model/
 build/
+
+# Rust build output
+rust/target/

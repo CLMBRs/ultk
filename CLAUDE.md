@@ -27,6 +27,18 @@ black src/
 
 Tests are discovered automatically by pytest from `src/tests/`. The CI workflow runs `uv run pytest src/tests/` from the repo root.
 
+### Rust
+
+`rust/` is a Cargo workspace with a Rust port of the enumeration code (see `rust/README.md`). Run these from `rust/`; CI (`.github/workflows/rust.yml`) runs all three:
+
+```bash
+cargo test
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+```
+
+Rust code follows Google's Rust style guide, condensed with this repository's choices in `rust/STYLE.md`; read it before writing Rust here.
+
 ## Architecture
 
 ### Two Main Modules
@@ -55,6 +67,10 @@ Tests are discovered automatically by pytest from `src/tests/`. The CI workflow 
 - `Meaning` stores its mapping as a `tuple[T, ...]` indexed parallel to `Universe.referents`, with `_ref_to_idx` for O(1) lookup. Access via `meaning[referent]`.
 - `Language` stores expressions as a `frozenset` — order-independent, hashable.
 - Grammar rules are defined via Python type annotations; `Rule.from_callable()` introspects function signatures to build rules automatically.
+
+### Rust port
+
+`rust/ultk-enumeration` ports `AdditiveCostEnumerator` (generic over a `Semantics` trait, the counterpart of `MeaningRepresentation`; `ClosureSemantics` gives one closure per rule), and `rust/ultk-crasp` ports the C-RASP example (grammar, packed prefix-tree semantics, and a `crasp_benchmark` binary with the same output as `benchmark.py`). It finds exactly the same meanings, costs and minimal expressions as Python; `rust/ultk-crasp/tests/matches_python.rs` checks this against the saved outputs in `src/examples/crasp/outputs/benchmarks/`, so keep those in sync with the Python code. There are no Python bindings yet.
 
 ### Examples
 

@@ -1,0 +1,14 @@
+[package]
+name = "ultk-enumeration"
+description = "Semantics-first enumeration of minimal expressions of a grammar, for ULTK."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+ahash.workspace = true
+indexmap.workspace = true
+
+[lints]
+workspace = true

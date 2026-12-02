@@ -1,0 +1,4 @@
+# Google's Rust style guide (see STYLE.md) asks for these settings.  Only `max_width` is available on stable rustfmt;
+# the others (`imports_granularity = "Module"`, `hex_literal_case = "Lower"`, `format_macro_matchers = true`) are
+# followed by hand.
+max_width = 100

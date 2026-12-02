@@ -1,0 +1,27 @@
+[workspace]
+members = ["ultk-enumeration", "ultk-crasp"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "../LICENSE.txt"
+repository = "https://github.com/CLMBRs/ultk"
+
+[workspace.dependencies]
+ahash = "0.8"
+indexmap = "2"
+ultk-enumeration = { path = "ultk-enumeration" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+must_use_candidate = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+codegen-units = 1
+debug = "line-tables-only"
+lto = "thin"

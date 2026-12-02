@@ -1,0 +1,13 @@
+[package]
+name = "ultk-crasp"
+description = "C-RASP programs as a ULTK grammar, with a fast semantics for enumerating them."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+ultk-enumeration.workspace = true
+
+[lints]
+workspace = true

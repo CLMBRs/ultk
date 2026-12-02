@@ -279,6 +279,14 @@ What decides between closures and operations within a domain is not speed but:
 - **Hash tables**: with hundreds of millions of meanings, use compact entries (e.g. a 16-byte fingerprint and an index
   into value storage), with values stored contiguously.
 
+### Status
+
+Step 2 below is done as a prototype in `rust/` (see `rust/README.md`): `AdditiveCostEnumerator` generic over a
+`Semantics` trait, `ClosureSemantics`, and the C-RASP semantics, with identical results to Python.  Single-threaded, on
+the same machine, it is 31 times faster with a third of the memory over strings up to length 6 (size 19), and about 3.5
+times faster with 10% less memory over strings up to length 12 (size 18), where it is limited by memory traffic.  Next
+steps are listed in `rust/README.md`.
+
 ### Suggested plan, if needed
 
 1. Try batched evaluation in Python first.
