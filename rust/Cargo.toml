@@ -11,6 +11,7 @@ repository = "https://github.com/CLMBRs/ultk"
 [workspace.dependencies]
 ahash = "0.8"
 indexmap = "2"
+rayon = "1"
 ultk-enumeration = { path = "ultk-enumeration" }
 
 [workspace.lints.rust]

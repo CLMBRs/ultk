@@ -63,11 +63,30 @@ fn counts_per_size_match_python() {
 
 #[test]
 fn programs_match_python() {
-    // every program up to size 12 over strings up to length 12, in order, with its minimal expression
+    check_programs(false);
+}
+
+#[test]
+fn programs_match_python_in_parallel() {
+    check_programs(true);
+}
+
+/// Checks every program up to size 12 over strings up to length 12, in order, with its minimal expression, enumerated
+/// on one thread or (if `parallel`) four.
+fn check_programs(parallel: bool) {
     let path = python_outputs().join("programs_length_12.jsonl");
     let python_programs = std::fs::read_to_string(&path).expect("the saved Python programs");
     let mut enumerator = enumerator(12);
-    enumerator.run(12).expect("no evaluation errors");
+    if parallel {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .expect("a thread pool");
+        pool.install(|| enumerator.run_parallel(12))
+            .expect("no evaluation errors");
+    } else {
+        enumerator.run(12).expect("no evaluation errors");
+    }
     let program = enumerator.grammar().start();
     let tree = enumerator.semantics().tree().clone();
     let mut rust_programs = Vec::new();

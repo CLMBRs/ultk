@@ -283,6 +283,16 @@ impl<S: Semantics> AdditiveCostEnumerator<S> {
     /// created with [`ErrorHandling::Fail`].  The meanings found so far are kept, but the level being processed is
     /// incomplete.
     pub fn run(&mut self, max_cost: Cost) -> Result<(), EnumeratorError> {
+        self.run_with(max_cost, Self::expand_rule)
+    }
+
+    /// The loop of [`run`](Self::run), expanding each rule at each level with `expand_rule` (which is
+    /// [`expand_rule`](Self::expand_rule), or its parallel version).
+    fn run_with(
+        &mut self,
+        max_cost: Cost,
+        mut expand_rule: impl FnMut(&mut Self, RuleId, Cost) -> Result<(), EnumeratorError>,
+    ) -> Result<(), EnumeratorError> {
         loop {
             let Some(priority) = self.next_priority() else {
                 // saturated: no rule can make anything new
@@ -297,7 +307,7 @@ impl<S: Semantics> AdditiveCostEnumerator<S> {
             for position in 0..self.ordered_rules.len() {
                 let OrderedRule { rule, context_cost } = self.ordered_rules[position];
                 if let Some(cost) = priority.checked_sub(context_cost) {
-                    self.expand_rule(rule, cost)?;
+                    expand_rule(self, rule, cost)?;
                 }
             }
             self.processed_priority = priority;
@@ -531,14 +541,27 @@ impl<S: Semantics> AdditiveCostEnumerator<S> {
                 }
             }
         }
-        let arity = child_symbols.len();
-        for (position, value) in new_values.into_iter().enumerate() {
-            let children = &new_children[position * arity..(position + 1) * arity];
+        self.store_all(lhs, cost, rule, new_values, &new_children);
+        Ok(())
+    }
+
+    /// Records new meanings of `lhs` with minimal cost `cost` and `rule` at the top, in order.  `children` holds the
+    /// children of each, one after the other.
+    fn store_all(
+        &mut self,
+        lhs: SymbolId,
+        cost: Cost,
+        rule: RuleId,
+        values: IndexSet<S::Value, RandomState>,
+        children: &[MeaningId],
+    ) {
+        let arity = self.grammar.rule(rule).rhs().len();
+        for (position, value) in values.into_iter().enumerate() {
             let children_start = self.children.len();
-            self.children.extend_from_slice(children);
+            self.children
+                .extend_from_slice(&children[position * arity..(position + 1) * arity]);
             self.store(lhs, value, cost, rule, children_start);
         }
-        Ok(())
     }
 
     /// Records a new meaning of a terminal rule.
@@ -585,6 +608,212 @@ impl<S: Semantics> AdditiveCostEnumerator<S> {
             ErrorHandling::Fail => Err(EnumeratorError::Evaluation { rule, error }),
             ErrorHandling::Skip => Ok(()),
         }
+    }
+}
+
+/// Chunks of candidates have at least this many, so that handing out a chunk to a thread (about a microsecond) costs
+/// little next to computing its candidates.  Rules with fewer than two chunks' worth are expanded on one thread.
+///
+/// This is deliberately small: how long a candidate takes depends on the semantics (e.g. a few hundred nanoseconds
+/// over a small universe, but milliseconds over a large one), and in large universes even rules with few candidates
+/// are worth splitting.
+const MIN_CHUNK_SIZE: usize = 16;
+
+/// The candidates of a rule are split into this many chunks per thread, so that threads that finish early can take
+/// more work (chunks differ in how many new meanings they find, and so in how long they take).
+const CHUNKS_PER_THREAD: usize = 8;
+
+/// The candidates of one way of splitting a budget among the children of a rule: every combination of one meaning from
+/// each pool.
+struct CandidateBlock {
+    /// For each child, the positions of the meanings of its cost.
+    pools: Vec<Range<usize>>,
+    /// The position of the block's first candidate among all candidates of the rule.
+    start: usize,
+}
+
+/// What a chunk of candidates found: the meanings that were not known before (and not found earlier in the chunk), in
+/// the order in which they were found, with their children.
+struct ChunkResult<V> {
+    values: IndexSet<V, RandomState>,
+    children: Vec<MeaningId>,
+    num_candidates: u64,
+}
+
+/// Parallel enumeration, available when the semantics can be shared between threads (`Sync`) and its values can be
+/// both shared and sent between them (`Sync + Send`).
+impl<S> AdditiveCostEnumerator<S>
+where
+    S: Semantics + Sync,
+    S::Value: Send + Sync,
+{
+    /// Like [`run`](Self::run), but computes the meanings of the candidates of each rule on several threads: those of
+    /// the current [rayon] thread pool (by default, one per CPU; see [`rayon::ThreadPool::install`] to choose).
+    ///
+    /// The results are exactly those of `run`: the new meanings found by the threads are merged in the order in which
+    /// `run` would have found them, so the same meanings get the same positions and minimal expressions.  The only
+    /// difference is that, after an error, [`num_candidates`](Self::num_candidates) may count candidates that `run`
+    /// would not have reached.
+    ///
+    /// # Errors
+    ///
+    /// As for [`run`](Self::run).
+    pub fn run_parallel(&mut self, max_cost: Cost) -> Result<(), EnumeratorError> {
+        self.run_with(max_cost, Self::expand_rule_parallel)
+    }
+
+    /// Like [`expand_rule`](Self::expand_rule), but computes the candidates' meanings in chunks, on several threads.
+    ///
+    /// Each chunk is a contiguous range of the candidates, in the order in which `expand_rule` visits them.  Each
+    /// thread only reads the known meanings, and keeps the new meanings of its chunk (in order) to itself.  The chunks'
+    /// results are then merged in order, keeping the first occurrence of each meaning, which is exactly what
+    /// `expand_rule` would have kept.
+    fn expand_rule_parallel(&mut self, rule: RuleId, cost: Cost) -> Result<(), EnumeratorError> {
+        let Some(budget) = cost.checked_sub(self.rule_costs[rule.index()]) else {
+            return Ok(());
+        };
+        let child_symbols: Vec<SymbolId> = self.grammar.rule(rule).rhs().to_vec();
+        if child_symbols.is_empty() {
+            return self.expand_rule(rule, cost);
+        }
+        let mut splits: Vec<Vec<Cost>> = Vec::new();
+        split_cost(
+            &self.meanings,
+            &child_symbols,
+            budget,
+            &mut Vec::new(),
+            &mut splits,
+        );
+        let mut blocks: Vec<CandidateBlock> = Vec::new();
+        let mut num_candidates = 0;
+        for split in &splits {
+            let pools: Vec<Range<usize>> = child_symbols
+                .iter()
+                .zip(split)
+                .map(|(symbol, &child_cost)| self.meanings[symbol.index()].level(child_cost))
+                .collect();
+            let block_size: usize = pools.iter().map(ExactSizeIterator::len).product();
+            if block_size > 0 {
+                blocks.push(CandidateBlock {
+                    pools,
+                    start: num_candidates,
+                });
+                num_candidates += block_size;
+            }
+        }
+        let num_threads = rayon::current_num_threads();
+        if num_threads == 1 || num_candidates < 2 * MIN_CHUNK_SIZE {
+            return self.expand_rule(rule, cost);
+        }
+
+        let chunk_size = num_candidates
+            .div_ceil(num_threads * CHUNKS_PER_THREAD)
+            .max(MIN_CHUNK_SIZE);
+        let chunk_starts: Vec<usize> = (0..num_candidates).step_by(chunk_size).collect();
+        let results: Vec<Result<ChunkResult<S::Value>, EnumeratorError>> = {
+            use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+
+            // Threads may share `&Self` because it is `Sync` (all its parts are).  `collect` keeps the chunks' order.
+            let enumerator: &Self = self;
+            chunk_starts
+                .par_iter()
+                .map(|&start| {
+                    let end = num_candidates.min(start + chunk_size);
+                    enumerator.evaluate_chunk(rule, &child_symbols, &blocks, start..end)
+                })
+                .collect()
+        };
+
+        let mut new_values: IndexSet<S::Value, RandomState> =
+            IndexSet::with_hasher(RandomState::new());
+        let mut new_children: Vec<MeaningId> = Vec::new();
+        let arity = child_symbols.len();
+        for result in results {
+            let chunk = result?;
+            self.num_candidates += chunk.num_candidates;
+            for (position, value) in chunk.values.into_iter().enumerate() {
+                // a meaning may also have been found by an earlier chunk, which then keeps it
+                if !new_values.contains(&value) {
+                    new_values.insert(value);
+                    new_children.extend_from_slice(
+                        &chunk.children[position * arity..(position + 1) * arity],
+                    );
+                }
+            }
+        }
+        let lhs = self.grammar.rule(rule).lhs();
+        self.store_all(lhs, cost, rule, new_values, &new_children);
+        Ok(())
+    }
+
+    /// Computes the meanings of a range of the candidates of a rule (numbered in the order in which `expand_rule`
+    /// visits them), and returns those that are new, in order.  Only reads `self`, so it can run on any thread.
+    fn evaluate_chunk(
+        &self,
+        rule: RuleId,
+        child_symbols: &[SymbolId],
+        blocks: &[CandidateBlock],
+        candidates: Range<usize>,
+    ) -> Result<ChunkResult<S::Value>, EnumeratorError> {
+        let known = &self.meanings[self.grammar.rule(rule).lhs().index()].values;
+        let mut result = ChunkResult {
+            values: IndexSet::with_hasher(RandomState::new()),
+            children: Vec::new(),
+            num_candidates: 0,
+        };
+        // the block holding the first candidate, and the positions of that candidate's children
+        let mut block = blocks.partition_point(|block| block.start <= candidates.start) - 1;
+        let mut positions: Vec<usize> = vec![0; child_symbols.len()];
+        decode(
+            &blocks[block].pools,
+            candidates.start - blocks[block].start,
+            &mut positions,
+        );
+        let mut output = S::Value::default();
+        let mut child_values: Vec<&S::Value> = Vec::with_capacity(child_symbols.len());
+        for _ in candidates {
+            child_values.clear();
+            for (symbol, &position) in child_symbols.iter().zip(&positions) {
+                let value = self.meanings[symbol.index()]
+                    .values
+                    .get_index(position)
+                    .expect("pools hold positions of known meanings");
+                child_values.push(value);
+            }
+            result.num_candidates += 1;
+            match self.semantics.apply_rule(rule, &child_values, &mut output) {
+                Ok(()) => {
+                    if !known.contains(&output) && !result.values.contains(&output) {
+                        result.values.insert(mem::take(&mut output));
+                        result
+                            .children
+                            .extend(positions.iter().map(|&position| meaning_id(position)));
+                    }
+                }
+                Err(error) => {
+                    if self.errors == ErrorHandling::Fail {
+                        return Err(EnumeratorError::Evaluation { rule, error });
+                    }
+                }
+            }
+            if !advance(&mut positions, &blocks[block].pools) && block + 1 < blocks.len() {
+                // on to the first candidate of the next block
+                block += 1;
+                for (position, pool) in positions.iter_mut().zip(&blocks[block].pools) {
+                    *position = pool.start;
+                }
+            }
+        }
+        Ok(result)
+    }
+}
+
+/// Sets `positions` to the `offset`-th combination of one position from each pool, in the order of [`advance`] (the
+/// last changing fastest).
+fn decode(pools: &[Range<usize>], mut offset: usize, positions: &mut [usize]) {
+    for (position, pool) in positions.iter_mut().zip(pools).rev() {
+        *position = pool.start + offset % pool.len();
+        offset /= pool.len();
     }
 }
 
@@ -775,6 +1004,18 @@ mod tests {
         assert_eq!(min_sum_above(&[first, second], 4), Some(6));
         assert_eq!(min_sum_above(&[first, second], 12), None);
         assert_eq!(min_sum_above(&[first, &[]], 0), None);
+    }
+
+    #[test]
+    fn decode_finds_the_combination_that_advance_reaches() {
+        let pools = [0..2, 5..8, 10..12];
+        let mut positions = vec![0, 5, 10];
+        for offset in 0..12 {
+            let mut decoded = vec![0; 3];
+            decode(&pools, offset, &mut decoded);
+            assert_eq!(decoded, positions, "at offset {offset}");
+            advance(&mut positions, &pools);
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 ahash.workspace = true
 indexmap.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

@@ -6,12 +6,15 @@ use crate::grammar::{Grammar, RuleId};
 use crate::semantics::{EvalError, Semantics};
 
 /// The meaning of a terminal rule.
-type TerminalFunction<V> = Box<dyn Fn() -> Result<V, EvalError>>;
+type TerminalFunction<V> = Box<dyn Fn() -> Result<V, EvalError> + Send + Sync>;
 
 /// The meaning of a non-terminal rule, from the meanings of its children.
-type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError>>;
+type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
 
 /// A [`Semantics`] given by one closure per rule: the easiest way to define what the expressions of a grammar mean.
+///
+/// Closures must be `Send + Sync` (true of closures that only capture such values, e.g. numbers), so that
+/// [`run_parallel`](crate::AdditiveCostEnumerator::run_parallel) can call them from several threads.
 ///
 /// Each closure computes a new value, so this is somewhat slower than implementing [`Semantics`] directly, which can
 /// reuse memory and share work between rules (see the `ultk-crasp` crate for an example).
@@ -51,7 +54,7 @@ impl<V> ClosureSemantics<V> {
     }
 
     /// Sets the meaning of a terminal rule.
-    pub fn set_terminal(&mut self, rule: RuleId, function: impl Fn() -> V + 'static) {
+    pub fn set_terminal(&mut self, rule: RuleId, function: impl Fn() -> V + Send + Sync + 'static) {
         self.try_set_terminal(rule, move || Ok(function()));
     }
 
@@ -59,13 +62,17 @@ impl<V> ClosureSemantics<V> {
     pub fn try_set_terminal(
         &mut self,
         rule: RuleId,
-        function: impl Fn() -> Result<V, EvalError> + 'static,
+        function: impl Fn() -> Result<V, EvalError> + Send + Sync + 'static,
     ) {
         self.terminals[rule.index()] = Some(Box::new(function));
     }
 
     /// Sets the meaning of a non-terminal rule, from the meanings of its children.
-    pub fn set_rule(&mut self, rule: RuleId, function: impl Fn(&[&V]) -> V + 'static) {
+    pub fn set_rule(
+        &mut self,
+        rule: RuleId,
+        function: impl Fn(&[&V]) -> V + Send + Sync + 'static,
+    ) {
         self.try_set_rule(rule, move |children: &[&V]| Ok(function(children)));
     }
 
@@ -73,7 +80,7 @@ impl<V> ClosureSemantics<V> {
     pub fn try_set_rule(
         &mut self,
         rule: RuleId,
-        function: impl Fn(&[&V]) -> Result<V, EvalError> + 'static,
+        function: impl Fn(&[&V]) -> Result<V, EvalError> + Send + Sync + 'static,
     ) {
         self.rules[rule.index()] = Some(Box::new(function));
     }

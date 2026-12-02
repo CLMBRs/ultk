@@ -303,3 +303,73 @@ fn resuming_finds_the_same_meanings() {
     let fresh = numbers_enumerator(Target::StartSymbol, 9);
     assert_eq!(found(&resumed, boolean), found(&fresh, boolean));
 }
+
+/// Boolean functions of four variables (65,536 of them, so unlike three variables, enumeration does not saturate
+/// quickly), whose meanings are truth tables.
+fn four_variable_enumerator() -> AdditiveCostEnumerator<ClosureSemantics<u16>> {
+    let mut grammar = Grammar::new("bool");
+    let boolean = grammar.start();
+    let and = grammar
+        .add_rule("and", boolean, &[boolean, boolean])
+        .expect("a new rule");
+    let or = grammar
+        .add_rule("or", boolean, &[boolean, boolean])
+        .expect("a new rule");
+    let not = grammar
+        .add_rule("not", boolean, &[boolean])
+        .expect("a new rule");
+    let variables: Vec<RuleId> = (0..4)
+        .map(|variable| {
+            let name = format!("x{variable}");
+            grammar.add_rule(&name, boolean, &[]).expect("a new rule")
+        })
+        .collect();
+    let mut semantics = ClosureSemantics::new(&grammar);
+    semantics.set_rule(and, |children: &[&u16]| children[0] & children[1]);
+    semantics.set_rule(or, |children: &[&u16]| children[0] | children[1]);
+    semantics.set_rule(not, |children: &[&u16]| !children[0]);
+    for (variable, &rule) in variables.iter().enumerate() {
+        let mut table: u16 = 0;
+        for assignment in 0..16 {
+            if assignment >> variable & 1 == 1 {
+                table |= 1 << assignment;
+            }
+        }
+        semantics.set_terminal(rule, move || table);
+    }
+    AdditiveCostEnumerator::new(grammar, semantics, EnumeratorOptions::default())
+        .expect("valid options")
+}
+
+#[test]
+fn run_parallel_finds_exactly_what_run_finds() {
+    const MAX_COST: Cost = 12;
+    let mut sequential = four_variable_enumerator();
+    sequential.run(MAX_COST).expect("no evaluation errors");
+    let mut parallel = four_variable_enumerator();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("a thread pool");
+    pool.install(|| parallel.run_parallel(MAX_COST))
+        .expect("no evaluation errors");
+
+    let boolean = sequential.grammar().start();
+    let found = |enumerator: &AdditiveCostEnumerator<ClosureSemantics<u16>>| {
+        let meanings = enumerator.meanings(boolean);
+        let found: Vec<(u16, Cost, String)> = meanings
+            .map(|(meaning, &value)| {
+                let cost = enumerator.state(boolean, meaning).cost;
+                (value, cost, enumerator.expression(boolean, meaning))
+            })
+            .collect();
+        found
+    };
+    assert_eq!(found(&parallel), found(&sequential));
+    assert_eq!(parallel.num_candidates(), sequential.num_candidates());
+    assert!(
+        sequential.num_candidates() > 100_000,
+        "the largest rules need enough candidates to be split among threads, got {}",
+        sequential.num_candidates()
+    );
+}

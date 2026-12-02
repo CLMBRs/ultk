@@ -19,7 +19,7 @@ use std::time::Instant;
 use ultk_crasp::{CraspSemantics, CraspValue, PrefixTree, crasp_grammar};
 use ultk_enumeration::{AdditiveCostEnumerator, Cost, EnumeratorOptions, Target};
 
-const USAGE: &str = "usage: crasp_benchmark [--max-length N] [--max-cost N] [--no-target] \
+const USAGE: &str = "usage: crasp_benchmark [--max-length N] [--max-cost N] [--no-target] [--threads N] \
 [--level-time-budget SECONDS] [--output FILE] [--programs-output FILE]";
 
 /// The command-line arguments.
@@ -27,6 +27,8 @@ struct Arguments {
     max_length: usize,
     max_cost: Cost,
     no_target: bool,
+    /// The number of threads to enumerate with (1 uses `run`, more use `run_parallel`).
+    threads: usize,
     level_time_budget: f64,
     output: Option<String>,
     programs_output: Option<String>,
@@ -37,6 +39,7 @@ fn parse_arguments() -> Result<Arguments, String> {
         max_length: 12,
         max_cost: 14,
         no_target: false,
+        threads: 1,
         level_time_budget: f64::INFINITY,
         output: None,
         programs_output: None,
@@ -54,6 +57,7 @@ fn parse_arguments() -> Result<Arguments, String> {
         match word.as_str() {
             "--max-length" => arguments.max_length = value.parse().map_err(invalid)?,
             "--max-cost" => arguments.max_cost = value.parse().map_err(invalid)?,
+            "--threads" => arguments.threads = value.parse().map_err(invalid)?,
             "--level-time-budget" => {
                 arguments.level_time_budget = value
                     .parse()
@@ -140,12 +144,17 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
         ..EnumeratorOptions::default()
     };
     let mut enumerator = AdditiveCostEnumerator::new(grammar, semantics, options)?;
+    // a pool of worker threads, which `run_parallel` uses when called inside `pool.install`
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(arguments.threads)
+        .build()?;
     writeln!(
         output,
-        "{{\"max_length\": {}, \"representation\": \"rust\", \"target\": {}, \"strings\": {num_strings}, \
+        "{{\"max_length\": {}, \"representation\": \"rust\", \"target\": {}, \"threads\": {}, \"strings\": {num_strings}, \
 \"setup_seconds\": {:?}}}",
         arguments.max_length,
         !arguments.no_target,
+        arguments.threads,
         round2(start.elapsed().as_secs_f64()),
     )?;
     output.flush()?;
@@ -155,7 +164,11 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn std::error::Error>> {
     for cost in 1..=arguments.max_cost {
         let candidates_before = enumerator.num_candidates();
         let level_start = Instant::now();
-        enumerator.run(cost)?;
+        if arguments.threads > 1 {
+            pool.install(|| enumerator.run_parallel(cost))?;
+        } else {
+            enumerator.run(cost)?;
+        }
         let level_seconds = level_start.elapsed().as_secs_f64();
         enumeration_seconds += level_seconds;
         writeln!(
