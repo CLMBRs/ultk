@@ -6,13 +6,14 @@ use crate::grammar::{Grammar, RuleId};
 use crate::semantics::{EvalError, Semantics};
 
 /// The meaning of a terminal rule.
-type TerminalFunction<V> = Box<dyn Fn() -> Result<V, EvalError> + Send + Sync>;
+pub(crate) type TerminalFunction<V> = Box<dyn Fn() -> Result<V, EvalError> + Send + Sync>;
 
 /// The meaning of a non-terminal rule, from the meanings of its children.
-type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
+pub(crate) type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
 
 /// A [`Semantics`] given by one closure per rule: the easiest way to define what the expressions of a grammar mean.
-/// The [`rule!`](crate::rule) macro writes a rule's closure with one argument per child.
+/// The [`rule!`](crate::rule) macro writes a rule's closure with one argument per child, and
+/// [`ClosureGrammar`](crate::ClosureGrammar) builds a grammar and its `ClosureSemantics` together.
 ///
 /// Closures must be `Send + Sync` (true of closures that only capture such values, e.g. numbers), so that
 /// [`run_parallel`](crate::AdditiveCostEnumerator::run_parallel) can call them from several threads.
@@ -84,6 +85,18 @@ impl<V> ClosureSemantics<V> {
         function: impl Fn(&[&V]) -> Result<V, EvalError> + Send + Sync + 'static,
     ) {
         self.rules[rule.index()] = Some(Box::new(function));
+    }
+}
+
+impl<V> ClosureSemantics<V> {
+    /// Sets the meaning of a terminal rule to a closure that is already boxed.
+    pub(crate) fn set_boxed_terminal(&mut self, rule: RuleId, function: TerminalFunction<V>) {
+        self.terminals[rule.index()] = Some(function);
+    }
+
+    /// Sets the meaning of a non-terminal rule to a closure that is already boxed.
+    pub(crate) fn set_boxed_rule(&mut self, rule: RuleId, function: RuleFunction<V>) {
+        self.rules[rule.index()] = Some(function);
     }
 }
 

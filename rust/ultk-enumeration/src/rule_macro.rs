@@ -1,29 +1,46 @@
 //! The [`rule!`](crate::rule) macro, for writing the closures of a [`ClosureSemantics`](crate::ClosureSemantics).
 
-/// Writes the meaning of a non-terminal rule as a closure with one argument per child, for
-/// [`ClosureSemantics::set_rule`](crate::ClosureSemantics::set_rule) (or, if the body returns a `Result`,
-/// [`try_set_rule`](crate::ClosureSemantics::try_set_rule)).
+/// Writes a rule with its meaning, for [`ClosureGrammar`](crate::ClosureGrammar), or just the meaning of a rule, for
+/// [`ClosureSemantics`](crate::ClosureSemantics).
 ///
-/// `ClosureSemantics` calls its closures with the meanings of all children in one slice (`&[&V]`), since rules have
-/// different numbers of children.  `rule!(|a, b| body)` turns a closure with named arguments into one that takes such
-/// a slice: it matches the slice against the argument patterns, then evaluates `body`.
+/// # A rule with its meaning
+///
+/// `rule!(name: child symbols -> result symbol, closure)` is a [`RuleDefinition`](crate::RuleDefinition), in the
+/// notation `name: argument types -> return type` used in ULTK's C-RASP example:
+///
+/// - `name` is a string literal, or any expression in parentheses that gives a `String` or `&str` (e.g.
+///   `(format!("Q_{symbol}"))`);
+/// - symbols are written as plain names (e.g. `bool`, `Counts`), and only need to be consistent between rules;
+/// - for a terminal, there are no child symbols (`"true": -> bool`), and the closure takes no arguments
+///   (`|| ...`);
+/// - otherwise, the closure has one argument per child, as below.
+///
+/// # Just the meaning
+///
+/// `rule!(|a, b| body)` is a closure for [`ClosureSemantics::set_rule`](crate::ClosureSemantics::set_rule) (or, if
+/// the body returns a `Result`, [`try_set_rule`](crate::ClosureSemantics::try_set_rule)).  `ClosureSemantics` calls
+/// its closures with the meanings of all children in one slice (`&[&V]`), since rules have different numbers of
+/// children; this turns a closure with one argument per child into one that takes such a slice, by matching the
+/// slice against the arguments.
 ///
 /// - **Plain arguments** (`|p, q|`) are references to the children's meanings (`&V`).
 /// - **Patterns** destructure the meanings, which is convenient when `V` is an `enum` with one variant per symbol:
 ///   `|Value::Number(x), Value::Number(y)|` binds `x` and `y` to the contents of `Number` meanings.
 ///
-/// The closure captures by `move`, like any closure given to `ClosureSemantics`.
+/// Closures capture by `move`, like any closure given to `ClosureSemantics`.
 ///
 /// # Panics
 ///
-/// The resulting closure panics if it is given the wrong number of children, or children that do not match the
-/// patterns.  Neither can happen if the rule's right-hand side (in the grammar) matches the closure, since every child
-/// of a rule has the symbol in its right-hand side; so a panic means the semantics does not fit the grammar.
+/// The closure of a non-terminal rule panics if it is given the wrong number of children, or children that do not
+/// match its patterns.  Neither can happen if the rule's symbols match the closure, since every child of a rule has the
+/// symbol in its right-hand side; so a panic means the meaning does not fit the rule.
 ///
 /// # Examples
 ///
+/// Rules with their meanings, where meanings are an `enum` with one variant per symbol:
+///
 /// ```
-/// use ultk_enumeration::{ClosureSemantics, Grammar, rule};
+/// use ultk_enumeration::{ClosureGrammar, rule};
 ///
 /// #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 /// enum Value {
@@ -33,19 +50,19 @@
 ///     Number(i64),
 /// }
 ///
-/// let mut grammar = Grammar::new("bool");
-/// let truth = grammar.start();
-/// let number = grammar.symbol("int");
-/// let and = grammar.add_rule("and", truth, &[truth, truth]).expect("a new rule");
-/// let less = grammar.add_rule("<", truth, &[number, number]).expect("a new rule");
-///
-/// let mut semantics: ClosureSemantics<Value> = ClosureSemantics::new(&grammar);
-/// // destructuring the children's meanings
-/// semantics.set_rule(and, rule!(|Value::Truth(p), Value::Truth(q)| Value::Truth(*p && *q)));
-/// semantics.set_rule(less, rule!(|Value::Number(x), Value::Number(y)| Value::Truth(x < y)));
+/// let (grammar, semantics) = ClosureGrammar::from_rules(
+///     "bool",
+///     [
+///         rule!("and": bool, bool -> bool, |Value::Truth(p), Value::Truth(q)| Value::Truth(*p && *q)),
+///         rule!("<": int, int -> bool, |Value::Number(x), Value::Number(y)| Value::Truth(x < y)),
+///         rule!("1": -> int, || Value::Number(1)),
+///     ],
+/// )
+/// .expect("distinct rule names");
+/// assert_eq!(grammar.symbols(), ["bool", "int"]);
 /// ```
 ///
-/// With a single type of meaning, the arguments can just be names:
+/// Just the meaning, for a grammar built separately:
 ///
 /// ```
 /// use ultk_enumeration::{ClosureSemantics, Grammar, rule};
@@ -61,6 +78,7 @@
 /// ```
 #[macro_export]
 macro_rules! rule {
+    // just the meaning of a non-terminal rule
     (|$($argument:pat_param),+ $(,)?| $body:expr) => {
         move |children: &[&_]| {
             let &[$($argument),+] = children else {
@@ -72,4 +90,22 @@ macro_rules! rule {
             $body
         }
     };
+    // a terminal rule with its meaning
+    ($name:tt : -> $lhs:ident, || $body:expr) => {{
+        // a name computed by an expression is written in parentheses, which are not needed here
+        #[allow(unused_parens)]
+        let name = $name;
+        $crate::RuleDefinition::terminal(name, stringify!($lhs), move || $body)
+    }};
+    // a non-terminal rule with its meaning
+    ($name:tt : $($rhs:ident),+ -> $lhs:ident, |$($argument:pat_param),+ $(,)?| $body:expr) => {{
+        #[allow(unused_parens)]
+        let name = $name;
+        $crate::RuleDefinition::non_terminal(
+            name,
+            stringify!($lhs),
+            &[$(stringify!($rhs)),+],
+            $crate::rule!(|$($argument),+| $body),
+        )
+    }};
 }

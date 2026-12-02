@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use ultk_enumeration::{
-    AdditiveCostEnumerator, ClosureSemantics, Cost, EnumeratorOptions, Grammar, RuleId, SymbolId,
-    Target, UNBOUNDED, rule,
+    AdditiveCostEnumerator, ClosureGrammar, ClosureSemantics, Cost, EnumeratorOptions, Grammar,
+    RuleId, SymbolId, Target, UNBOUNDED, rule,
 };
 
 /// The rules of a grammar of Boolean functions of three variables, whose meanings are truth tables: bit `i` is the
@@ -187,53 +187,32 @@ enum NumberValue {
 /// The numbers grammar of `test_enumeration.py` (`>`, `+`, `n` and the constants 0 to 3), plus a symbol `str` that
 /// cannot be part of an expression of the start symbol.
 fn numbers_grammar() -> (Grammar, ClosureSemantics<NumberValue>) {
-    let mut grammar = Grammar::new("bool");
-    let boolean = grammar.start();
-    let number = grammar.symbol("int");
-    let text = grammar.symbol("str");
-    let greater = grammar
-        .add_rule(">", boolean, &[number, number])
-        .expect("a new rule");
-    let plus = grammar
-        .add_rule("+", number, &[number, number])
-        .expect("a new rule");
-    let referent = grammar.add_rule("n", number, &[]).expect("a new rule");
-    let constants: Vec<RuleId> = (0..4)
-        .map(|constant| {
-            grammar
-                .add_rule(&constant.to_string(), number, &[])
-                .expect("a new rule")
-        })
-        .collect();
-    let s = grammar.add_rule("s", text, &[]).expect("a new rule");
-    let double = grammar
-        .add_rule("double", text, &[text])
-        .expect("a new rule");
+    use NumberValue::Number;
 
-    let mut semantics = ClosureSemantics::new(&grammar);
-    semantics.set_rule(
-        greater,
-        rule!(|NumberValue::Number(x), NumberValue::Number(y)| {
+    let mut rules: ClosureGrammar<NumberValue> = ClosureGrammar::new("bool");
+    let fixed_rules = [
+        rule!(">": int, int -> bool, |Number(x), Number(y)| {
             NumberValue::Truth(std::array::from_fn(|referent| x[referent] > y[referent]))
         }),
-    );
-    semantics.set_rule(
-        plus,
-        rule!(|NumberValue::Number(x), NumberValue::Number(y)| {
-            NumberValue::Number(std::array::from_fn(|referent| x[referent] + y[referent]))
+        rule!("+": int, int -> int, |Number(x), Number(y)| {
+            Number(std::array::from_fn(|referent| x[referent] + y[referent]))
         }),
-    );
-    semantics.set_terminal(referent, || NumberValue::Number([0, 1, 2, 3]));
-    for (constant, &rule) in constants.iter().enumerate() {
-        semantics.set_terminal(rule, move || NumberValue::Number([constant as i64; 4]));
+        rule!("n": -> int, || Number([0, 1, 2, 3])),
+    ];
+    for definition in fixed_rules {
+        rules.add(definition).expect("a new rule");
+    }
+    for constant in 0..4 {
+        let definition = rule!((constant.to_string()): -> int, || Number([constant; 4]));
+        rules.add(definition).expect("a new rule");
     }
     // strings are represented by their lengths
-    semantics.set_terminal(s, || NumberValue::Number([1; 4]));
-    semantics.set_rule(
-        double,
-        rule!(|NumberValue::Number(x)| NumberValue::Number(x.map(|length| 2 * length))),
-    );
-    (grammar, semantics)
+    rules
+        .add(rule!("s": -> str, || Number([1; 4])))
+        .expect("a new rule");
+    let double = rule!("double": str -> str, |Number(x)| Number(x.map(|length| 2 * length)));
+    rules.add(double).expect("a new rule");
+    rules.build()
 }
 
 fn numbers_enumerator(
@@ -307,36 +286,27 @@ fn resuming_finds_the_same_meanings() {
 /// Boolean functions of four variables (65,536 of them, so unlike three variables, enumeration does not saturate
 /// quickly), whose meanings are truth tables.
 fn four_variable_enumerator() -> AdditiveCostEnumerator<ClosureSemantics<u16>> {
-    let mut grammar = Grammar::new("bool");
-    let boolean = grammar.start();
-    let and = grammar
-        .add_rule("and", boolean, &[boolean, boolean])
-        .expect("a new rule");
-    let or = grammar
-        .add_rule("or", boolean, &[boolean, boolean])
-        .expect("a new rule");
-    let not = grammar
-        .add_rule("not", boolean, &[boolean])
-        .expect("a new rule");
-    let variables: Vec<RuleId> = (0..4)
-        .map(|variable| {
-            let name = format!("x{variable}");
-            grammar.add_rule(&name, boolean, &[]).expect("a new rule")
-        })
-        .collect();
-    let mut semantics = ClosureSemantics::new(&grammar);
-    semantics.set_rule(and, rule!(|p, q| p & q));
-    semantics.set_rule(or, rule!(|p, q| p | q));
-    semantics.set_rule(not, rule!(|p| !p));
-    for (variable, &rule) in variables.iter().enumerate() {
+    let mut rules: ClosureGrammar<u16> = ClosureGrammar::new("bool");
+    let connectives = [
+        rule!("and": bool, bool -> bool, |p, q| p & q),
+        rule!("or": bool, bool -> bool, |p, q| p | q),
+        rule!("not": bool -> bool, |p| !p),
+    ];
+    for definition in connectives {
+        rules.add(definition).expect("a new rule");
+    }
+    for variable in 0..4 {
         let mut table: u16 = 0;
         for assignment in 0..16 {
             if assignment >> variable & 1 == 1 {
                 table |= 1 << assignment;
             }
         }
-        semantics.set_terminal(rule, move || table);
+        rules
+            .add(rule!((format!("x{variable}")): -> bool, || table))
+            .expect("a new rule");
     }
+    let (grammar, semantics) = rules.build();
     AdditiveCostEnumerator::new(grammar, semantics, EnumeratorOptions::default())
         .expect("valid options")
 }

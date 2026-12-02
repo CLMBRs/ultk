@@ -70,7 +70,7 @@ Rust code follows Google's Rust style guide, condensed with this repository's ch
 
 ### Rust port
 
-`rust/ultk-enumeration` ports `AdditiveCostEnumerator` (generic over a `Semantics` trait, the counterpart of `MeaningRepresentation`; `ClosureSemantics` gives one closure per rule, written with the `rule!` macro; `run_parallel` evaluates candidates on a rayon thread pool with results identical to `run`), and `rust/ultk-crasp` ports the C-RASP example (grammar, packed prefix-tree semantics, and a `crasp_benchmark` binary with the same output as `benchmark.py`). It finds exactly the same meanings, costs and minimal expressions as Python; `rust/ultk-crasp/tests/matches_python.rs` checks this against the saved outputs in `src/examples/crasp/outputs/benchmarks/`, so keep those in sync with the Python code. There are no Python bindings yet.
+`rust/ultk-enumeration` ports `AdditiveCostEnumerator` (generic over a `Semantics` trait, the counterpart of `MeaningRepresentation`; `ClosureSemantics` gives one closure per rule, and `ClosureGrammar` builds a grammar with it from rules written as `rule!("and": bool, bool -> bool, |p, q| p & q)`, like Python's `Grammar.from_module`; `run_parallel` evaluates candidates on a rayon thread pool with results identical to `run`), and `rust/ultk-crasp` ports the C-RASP example (grammar, packed prefix-tree semantics, and a `crasp_benchmark` binary with the same output as `benchmark.py`). It finds exactly the same meanings, costs and minimal expressions as Python; `rust/ultk-crasp/tests/matches_python.rs` checks this against the saved outputs in `src/examples/crasp/outputs/benchmarks/`, so keep those in sync with the Python code. There are no Python bindings yet.
 
 ### Examples
 

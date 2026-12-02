@@ -3,28 +3,27 @@
 //!
 //! This is a Rust port of the enumerators in ULTK's Python module `ultk.language.grammar.enumeration`, which explains
 //! the algorithms in detail.  A [`Grammar`] gives the syntax of expressions, a [`Semantics`] gives their meanings, and
-//! an [`AdditiveCostEnumerator`] finds minimal expressions in order of cost.
+//! an [`AdditiveCostEnumerator`] finds minimal expressions in order of cost.  For most domains,
+//! [`ClosureGrammar`] and the [`rule!`] macro define both at once, one rule at a time.
 //!
 //! # Examples
 //!
 //! The Boolean functions of two variables, and their shortest formulas:
 //!
 //! ```
-//! use ultk_enumeration::{AdditiveCostEnumerator, ClosureSemantics, EnumeratorOptions, Grammar, rule};
-//!
-//! let mut grammar = Grammar::new("bool");
-//! let boolean = grammar.start();
-//! let and = grammar.add_rule("and", boolean, &[boolean, boolean]).expect("a new rule");
-//! let not = grammar.add_rule("not", boolean, &[boolean]).expect("a new rule");
-//! let p = grammar.add_rule("p", boolean, &[]).expect("a new rule");
-//! let q = grammar.add_rule("q", boolean, &[]).expect("a new rule");
+//! use ultk_enumeration::{AdditiveCostEnumerator, ClosureGrammar, EnumeratorOptions, rule};
 //!
 //! // A meaning is a truth table: one bit for each of the 4 assignments to (p, q).
-//! let mut semantics: ClosureSemantics<u8> = ClosureSemantics::new(&grammar);
-//! semantics.set_rule(and, rule!(|p, q| p & q));
-//! semantics.set_rule(not, rule!(|p| !p & 0b1111));
-//! semantics.set_terminal(p, || 0b1100);
-//! semantics.set_terminal(q, || 0b1010);
+//! let (grammar, semantics) = ClosureGrammar::from_rules(
+//!     "bool",
+//!     [
+//!         rule!("and": bool, bool -> bool, |p, q| p & q),
+//!         rule!("not": bool -> bool, |p| !p & 0b1111),
+//!         rule!("p": -> bool, || 0b1100_u8),
+//!         rule!("q": -> bool, || 0b1010_u8),
+//!     ],
+//! )
+//! .expect("distinct rule names");
 //!
 //! let mut enumerator =
 //!     AdditiveCostEnumerator::new(grammar, semantics, EnumeratorOptions::default())
@@ -32,10 +31,12 @@
 //! enumerator.run(ultk_enumeration::UNBOUNDED).expect("no evaluation errors");
 //! assert!(enumerator.is_saturated());
 //! // all 16 Boolean functions of two variables are expressible with `and` and `not`
-//! assert_eq!(enumerator.num_meanings(boolean), 16);
+//! let formulas = enumerator.grammar().start();
+//! assert_eq!(enumerator.num_meanings(formulas), 16);
 //! ```
 
 mod additive_cost_enumerator;
+mod closure_grammar;
 mod closure_semantics;
 mod grammar;
 mod rule_macro;
@@ -45,6 +46,7 @@ pub use additive_cost_enumerator::{
     AdditiveCostEnumerator, Cost, EnumeratorError, EnumeratorOptions, ErrorHandling, MeaningId,
     State, Target, UNBOUNDED,
 };
+pub use closure_grammar::{ClosureGrammar, RuleDefinition};
 pub use closure_semantics::ClosureSemantics;
 pub use grammar::{Grammar, GrammarError, Rule, RuleId, SymbolId};
 pub use semantics::{EvalError, Semantics};

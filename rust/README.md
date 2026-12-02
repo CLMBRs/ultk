@@ -19,7 +19,8 @@ rust/
 │   │   ├── grammar.rs                    Grammar, Rule, SymbolId, RuleId
 │   │   ├── semantics.rs                  the Semantics trait (Rust's MeaningRepresentation) and EvalError
 │   │   ├── closure_semantics.rs          ClosureSemantics: a Semantics given by one closure per rule
-│   │   ├── rule_macro.rs                 the rule! macro, for writing those closures
+│   │   ├── closure_grammar.rs            ClosureGrammar: builds a Grammar and its ClosureSemantics together
+│   │   ├── rule_macro.rs                 the rule! macro, for writing rules with their closures
 │   │   └── additive_cost_enumerator.rs   AdditiveCostEnumerator
 │   └── tests/            checks against brute-force enumeration, and of targets
 └── ultk-crasp/           library crate: the C-RASP grammar and a fast semantics for it, plus a benchmark binary
@@ -41,8 +42,10 @@ The code is split so that each piece can be used on its own, from Rust now and f
   `Semantics` trait, which the enumerator is generic over (so calls to it cost nothing at run time).  Any Rust program
   can depend on it.
 - **Each domain is its own crate**, like `ultk-crasp`, implementing `Semantics` with whatever representation suits it
-  (here, bit-packed values at every prefix).  Domains that don't need special speed can use `ClosureSemantics`, giving
-  one closure per rule (written with the `rule!` macro, e.g. `rule!(|p, q| p & q)`), instead of writing a crate.
+  (here, bit-packed values at every prefix).  Domains that don't need special speed can instead define each rule with
+  its meaning as a closure, e.g. `rule!("and": bool, bool -> bool, |p, q| p & q)`, and build the grammar and its
+  semantics together with `ClosureGrammar` (the counterpart of Python's `Grammar.from_module`), without writing a
+  crate.
 - **Binaries are thin.**  `crasp_benchmark` only parses arguments, runs the enumerator and writes JSON, so the same
   library code could be driven from elsewhere.
 - **Python bindings, when we want them, will be one more crate** (e.g. `ultk-python`), built with
