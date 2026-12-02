@@ -284,8 +284,9 @@ What decides between closures and operations within a domain is not speed but:
 Step 2 below is done as a prototype in `rust/` (see `rust/README.md`): `AdditiveCostEnumerator` generic over a
 `Semantics` trait, `ClosureSemantics`, and the C-RASP semantics, with identical results to Python.  Single-threaded, on
 the same machine, it is 31 times faster with a third of the memory over strings up to length 6 (size 19), and about 3.5
-times faster with 10% less memory over strings up to length 12 (size 18), where it is limited by memory traffic.  Next
-steps are listed in `rust/README.md`.
+times faster with 10% less memory over strings up to length 12 (size 18), where it is limited by memory traffic.  `run_parallel`,
+with identical results, makes it about 2.5 times faster again on 4 cores (about 7 to 8 times faster than Python over
+strings up to length 12 or 20).  Next steps are listed in `rust/README.md`.
 
 ### Suggested plan, if needed
 

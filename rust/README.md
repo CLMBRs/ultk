@@ -116,27 +116,46 @@ meaning:
 
 ## Performance
 
-Both run single-threaded on the same machine (a cloud container reporting an Intel Xeon @ 2.30 GHz), on 2 December
-2026, C-RASP with the default target:
+On one machine (a cloud container with 4 cores, reporting an Intel Xeon @ 2.30 GHz), on 2 December 2026, C-RASP with
+the default target.  Python is `benchmark.py` (packed representation); Rust is `crasp_benchmark` with `--threads 1`
+(`run`) and `--threads 4` (`run_parallel`).  Times exclude setup (about 23 s in Python over strings up to length 20,
+and negligible in Rust).  The machine is shared, so times vary by about 15% between runs.
 
-| Strings up to length… | Size ≤ | Python time | Rust time | Speed-up | Python peak memory | Rust peak memory |
+| Strings up to length… | Size ≤ | Python | Rust, 1 thread | Rust, 4 threads | Python memory | Rust memory (1 / 4 threads) |
 |---|---:|---:|---:|---:|---:|---:|
-| 6 | 19 | 135 s | 4.4 s | 31× | 1.04 GB | 0.35 GB |
-| 12 | 16 | 13.4 s | 3.6 s | 3.7× | 0.74 GB | 0.62 GB |
-| 12 | 18 | 102 s | 31 s | 3.3× | 4.54 GB | 4.15 GB |
+| 6 | 19 | 135 s | 4.7 s (29×) | 2.0 s (68×) | 1.04 GB | 0.35 / 0.39 GB |
+| 12 | 18 | 102 s | 32 s (3.2×) | 12.5 s (8.1×) | 4.54 GB | 4.15 / 4.25 GB |
+| 20 | 13 | 184 s | 59 s (3.1×) | 25 s (7.3×) | 10.68 GB | 9.31 / 9.33 GB |
 
-This matches the expectations in the design notes for small universes, where Python's per-candidate overhead dominates,
-and for memory, which for large universes is mostly the values themselves.  For large universes the speed-up is smaller
-than expected (about 3.5× rather than 10×): each candidate reads two or three child values of about 8 KB, scattered over
-hundreds of MB, and writes and hashes another, so the loop is limited by memory traffic rather than computation.
-Building for the specific CPU (`RUSTFLAGS="-C target-cpu=native"`) made no difference.
+In every case, the counts of meanings and candidates at every size are identical, and `--programs-output` writes a
+file byte-for-byte identical to Python's.
+
+- **One thread**: Rust is about 30 times faster than Python over small universes, where Python's per-candidate
+  overhead dominates, but about 3 times faster over large ones, where each candidate reads two or three child values
+  (of about 8 KB at length 12, and 2 MB at length 20), scattered over GBs of memory, and writes and hashes another: the
+  loop is limited by memory traffic rather than computation.  Building for the specific CPU
+  (`RUSTFLAGS="-C target-cpu=native"`) made no difference.
+- **Four threads** are about 2.3 to 2.6 times faster than one.  The rest is lost to memory bandwidth, which the
+  threads share, and to the parts that stay sequential: merging each rule's new meanings (hashing them again), and
+  storing them.  Parallelism costs at most about 10% more memory (each chunk holds its new meanings until the merge).
+- **Memory** is mostly the values themselves for large universes, so Rust saves only about 10% there; over small
+  universes, where Python's per-object overhead dominates, it uses a third as much.
+
+## Parallelism
+
+`run_parallel` gives exactly the same results as `run`, using the threads of a [rayon](https://docs.rs/rayon) thread
+pool (one per CPU by default; `crasp_benchmark --threads N` builds a pool of `N`).  For each rule at each cost level,
+the enumerator numbers the rule's candidates (combinations of children) in the order `run` would visit them, splits
+them into contiguous chunks (8 per thread, of at least 16 candidates), and evaluates the chunks in parallel.  Each
+thread only reads the meanings found so far, and keeps its chunk's new meanings, in order, to itself.  The chunks'
+results are then merged in order, keeping the first occurrence of each meaning, which is exactly the one `run` would
+have kept.  Cost levels themselves stay sequential, since each level needs the meanings of all earlier ones.
 
 ## Next steps
 
-- **Parallelism**: evaluate the candidates of each cost level on several threads, then merge the new meanings in the
-  order a single thread would find them, so results stay identical.  On a many-core node, this is where most of the
-  remaining speed-up is.  Ordering the candidates in cache-sized blocks (merging in the same way) should also help
-  memory traffic.
+- **More from parallelism**: merge and store each rule's new meanings in parallel too (e.g. by hash shards), and visit
+  candidates in cache-sized blocks to reduce memory traffic (merging in the same way).  Measure scaling on a node with
+  many cores.
 - **Cheaper hashing**: hashing about 8 KB per candidate takes about 15% of the time; hashing a sample of each value
   (equal values still have equal hashes) would cut most of it.
 - **Smaller values** for large universes, and checkpointing long runs (see the design notes).
