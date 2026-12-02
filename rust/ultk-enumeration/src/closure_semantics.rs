@@ -12,6 +12,7 @@ type TerminalFunction<V> = Box<dyn Fn() -> Result<V, EvalError> + Send + Sync>;
 type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
 
 /// A [`Semantics`] given by one closure per rule: the easiest way to define what the expressions of a grammar mean.
+/// The [`rule!`](crate::rule) macro writes a rule's closure with one argument per child.
 ///
 /// Closures must be `Send + Sync` (true of closures that only capture such values, e.g. numbers), so that
 /// [`run_parallel`](crate::AdditiveCostEnumerator::run_parallel) can call them from several threads.
@@ -22,7 +23,7 @@ type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
 /// # Examples
 ///
 /// ```
-/// use ultk_enumeration::{ClosureSemantics, Grammar};
+/// use ultk_enumeration::{ClosureSemantics, Grammar, rule};
 ///
 /// let mut grammar = Grammar::new("bool");
 /// let boolean = grammar.start();
@@ -31,7 +32,7 @@ type RuleFunction<V> = Box<dyn Fn(&[&V]) -> Result<V, EvalError> + Send + Sync>;
 ///
 /// let mut semantics: ClosureSemantics<bool> = ClosureSemantics::new(&grammar);
 /// semantics.set_terminal(yes, || true);
-/// semantics.set_rule(and, |children: &[&bool]| *children[0] && *children[1]);
+/// semantics.set_rule(and, rule!(|p, q| *p && *q));
 /// ```
 pub struct ClosureSemantics<V> {
     terminals: Vec<Option<TerminalFunction<V>>>,

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use ultk_enumeration::{
     AdditiveCostEnumerator, ClosureSemantics, Cost, EnumeratorOptions, Grammar, RuleId, SymbolId,
-    Target, UNBOUNDED,
+    Target, UNBOUNDED, rule,
 };
 
 /// The rules of a grammar of Boolean functions of three variables, whose meanings are truth tables: bit `i` is the
@@ -56,9 +56,9 @@ fn truth_table(variable: usize) -> u8 {
 
 fn boolean_semantics(rules: &BooleanGrammar) -> ClosureSemantics<u8> {
     let mut semantics = ClosureSemantics::new(&rules.grammar);
-    semantics.set_rule(rules.and, |children: &[&u8]| children[0] & children[1]);
-    semantics.set_rule(rules.or, |children: &[&u8]| children[0] | children[1]);
-    semantics.set_rule(rules.not, |children: &[&u8]| !children[0]);
+    semantics.set_rule(rules.and, rule!(|p, q| p & q));
+    semantics.set_rule(rules.or, rule!(|p, q| p | q));
+    semantics.set_rule(rules.not, rule!(|p| !p));
     for (variable, &rule) in rules.variables.iter().enumerate() {
         semantics.set_terminal(rule, move || truth_table(variable));
     }
@@ -211,28 +211,28 @@ fn numbers_grammar() -> (Grammar, ClosureSemantics<NumberValue>) {
         .expect("a new rule");
 
     let mut semantics = ClosureSemantics::new(&grammar);
-    semantics.set_rule(greater, |children: &[&NumberValue]| match children {
-        [NumberValue::Number(x), NumberValue::Number(y)] => {
+    semantics.set_rule(
+        greater,
+        rule!(|NumberValue::Number(x), NumberValue::Number(y)| {
             NumberValue::Truth(std::array::from_fn(|referent| x[referent] > y[referent]))
-        }
-        _ => unreachable!("`>` compares numbers"),
-    });
-    semantics.set_rule(plus, |children: &[&NumberValue]| match children {
-        [NumberValue::Number(x), NumberValue::Number(y)] => {
+        }),
+    );
+    semantics.set_rule(
+        plus,
+        rule!(|NumberValue::Number(x), NumberValue::Number(y)| {
             NumberValue::Number(std::array::from_fn(|referent| x[referent] + y[referent]))
-        }
-        _ => unreachable!("`+` adds numbers"),
-    });
+        }),
+    );
     semantics.set_terminal(referent, || NumberValue::Number([0, 1, 2, 3]));
     for (constant, &rule) in constants.iter().enumerate() {
         semantics.set_terminal(rule, move || NumberValue::Number([constant as i64; 4]));
     }
     // strings are represented by their lengths
     semantics.set_terminal(s, || NumberValue::Number([1; 4]));
-    semantics.set_rule(double, |children: &[&NumberValue]| match children {
-        [NumberValue::Number(x)] => NumberValue::Number(x.map(|length| 2 * length)),
-        _ => unreachable!("`double` doubles a string"),
-    });
+    semantics.set_rule(
+        double,
+        rule!(|NumberValue::Number(x)| NumberValue::Number(x.map(|length| 2 * length))),
+    );
     (grammar, semantics)
 }
 
@@ -325,9 +325,9 @@ fn four_variable_enumerator() -> AdditiveCostEnumerator<ClosureSemantics<u16>> {
         })
         .collect();
     let mut semantics = ClosureSemantics::new(&grammar);
-    semantics.set_rule(and, |children: &[&u16]| children[0] & children[1]);
-    semantics.set_rule(or, |children: &[&u16]| children[0] | children[1]);
-    semantics.set_rule(not, |children: &[&u16]| !children[0]);
+    semantics.set_rule(and, rule!(|p, q| p & q));
+    semantics.set_rule(or, rule!(|p, q| p | q));
+    semantics.set_rule(not, rule!(|p| !p));
     for (variable, &rule) in variables.iter().enumerate() {
         let mut table: u16 = 0;
         for assignment in 0..16 {
@@ -372,4 +372,39 @@ fn run_parallel_finds_exactly_what_run_finds() {
         "the largest rules need enough candidates to be split among threads, got {}",
         sequential.num_candidates()
     );
+}
+
+#[test]
+fn rule_macro_supports_fallible_rules() {
+    use ultk_enumeration::{EvalError, Semantics};
+
+    let mut grammar = Grammar::new("int");
+    let number = grammar.start();
+    let divide = grammar
+        .add_rule("/", number, &[number, number])
+        .expect("a new rule");
+    let mut semantics: ClosureSemantics<i64> = ClosureSemantics::new(&grammar);
+    semantics.try_set_rule(
+        divide,
+        rule!(|x, y| x.checked_div(*y).ok_or(EvalError::Undefined)),
+    );
+    let mut output = 0;
+    assert_eq!(semantics.apply_rule(divide, &[&7, &2], &mut output), Ok(()));
+    assert_eq!(output, 3);
+    assert_eq!(
+        semantics.apply_rule(divide, &[&7, &0], &mut output),
+        Err(EvalError::Undefined)
+    );
+}
+
+#[test]
+#[should_panic(expected = "wrong number or symbols")]
+fn rule_macro_panics_on_children_of_the_wrong_symbol() {
+    use ultk_enumeration::Semantics;
+
+    let (grammar, semantics) = numbers_grammar();
+    let greater = grammar.find_rule(">").expect("a rule");
+    let truth = NumberValue::Truth([true; 4]);
+    let mut output = NumberValue::default();
+    let _ = semantics.apply_rule(greater, &[&truth, &truth], &mut output);
 }

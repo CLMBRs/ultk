@@ -10,7 +10,7 @@
 //! The Boolean functions of two variables, and their shortest formulas:
 //!
 //! ```
-//! use ultk_enumeration::{AdditiveCostEnumerator, ClosureSemantics, EnumeratorOptions, Grammar};
+//! use ultk_enumeration::{AdditiveCostEnumerator, ClosureSemantics, EnumeratorOptions, Grammar, rule};
 //!
 //! let mut grammar = Grammar::new("bool");
 //! let boolean = grammar.start();
@@ -21,8 +21,8 @@
 //!
 //! // A meaning is a truth table: one bit for each of the 4 assignments to (p, q).
 //! let mut semantics: ClosureSemantics<u8> = ClosureSemantics::new(&grammar);
-//! semantics.set_rule(and, |children: &[&u8]| children[0] & children[1]);
-//! semantics.set_rule(not, |children: &[&u8]| !children[0] & 0b1111);
+//! semantics.set_rule(and, rule!(|p, q| p & q));
+//! semantics.set_rule(not, rule!(|p| !p & 0b1111));
 //! semantics.set_terminal(p, || 0b1100);
 //! semantics.set_terminal(q, || 0b1010);
 //!
@@ -38,6 +38,7 @@
 mod additive_cost_enumerator;
 mod closure_semantics;
 mod grammar;
+mod rule_macro;
 mod semantics;
 
 pub use additive_cost_enumerator::{
